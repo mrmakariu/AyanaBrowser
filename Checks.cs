@@ -10,12 +10,15 @@ internal sealed partial class Browser
         Check(Suggestions.Endpoint("https://example.org","",false)==null&&Suggestions.Endpoint("name@local","",false)==null&&
             Suggestions.Endpoint("test","https://unknown.example",true)==null&&Suggestions.Endpoint("тест","",false)!.Contains("%D1"),
             "Search provider allowlist, URL and email filter");
+        Check(Suggestions.Endpoint("Get ","",false)?.EndsWith("q=Get%20")==true&&
+            Suggestions.Provider("https://www.google.com/search?client=opera&q={q}")=="Google"&&
+            Suggestions.Provider("https://www.google.com.fake.invalid/search?q={q}")=="","Preserve final space and match known provider templates");
         Check(Suggestions.Parse("""["ab",["one","ONE","",null,"two"]]""").SequenceEqual(["one","two"]),"Suggestion parsing and deduplication");
         Check(await core.ExecuteScriptAsync("""
             (()=>{const el=document.querySelector('#query');el.focus();el.value='git';startSuggest(el,false)
             receiveSuggestions({revision:'0',text:'git',items:['obsolete']})
             receiveSuggestions({revision:String(searchSeq),text:'git',items:['git скачать','git команды','git для windows']})
-            return !searchPopup.hidden&&searchPopup.innerText.includes('git команды')&&!searchPopup.innerText.includes('obsolete')&&localRows.length>0})()
+            return searchRows[0].cmd==='searchText'&&searchRows[0].value==='git скачать'&&searchRows.at(-1).cmd==='go'&&!searchPopup.hidden&&searchPopup.innerText.includes('git команды')&&!searchPopup.innerText.includes('obsolete')&&localRows.length>0})()
             """)=="true","Home suggestions, local results and stale response filter");
         await Task.Delay(280);
         using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"suggestions-preview.png")))
@@ -47,6 +50,22 @@ internal sealed partial class Browser
         File.WriteAllBytes(path,[1,2,4]);
         Check(Reject(()=>item.VerifyFile(path)),"Tampered payload rejected");
         if(Environment.GetEnvironmentVariable("AYANA_TEST_SUGGESTIONS")=="1"){
+            foreach(var (input,query) in new[]{("url","Get "),("query","Get sc")}){
+                await core.ExecuteScriptAsync("(()=>{const el=document.getElementById('"+input+"');el.focus();el.value='"+query+"';el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))})()");
+                var hit=false;
+                for(int i=0;i<60&&!hit;i++){
+                    await Task.Delay(100);
+                    hit=await core.ExecuteScriptAsync("searchRows[0]?.hint==='Google'&&searchRows[0].cmd==='searchText'&&typed==='"+query+"'&&searchBox.id==='"+input+"'")== "true";
+                }
+                Check(hit,"Live Google completions through "+input+" for ["+query+"]");
+                Program.Report("Provider example "+await core.ExecuteScriptAsync("searchRows.filter(x=>x.cmd==='searchText').map(x=>x.value).slice(0,6)"));
+                if(input=="query"){
+                    await Task.Delay(180);
+                    using var output=File.Create(Path.Combine(AppContext.BaseDirectory,"suggestions-live.png"));
+                    await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,output);
+                }
+                await core.ExecuteScriptAsync("(()=>{const el=searchBox;hideSuggestions();el.value='';el.blur()})()");
+            }
             foreach(var engine in new[]{"","https://ya.ru/search/?text={q}","https://duckduckgo.com/?q={q}","https://www.bing.com/search?q={q}","https://search.brave.com/search?q={q}"}){
                 try{var rows=await Suggestions.Query("minecraft",engine,false,CancellationToken.None);
                     Program.Report($"Live suggestions {engine}: {rows.Length}");}
@@ -57,7 +76,7 @@ internal sealed partial class Browser
     async Task TestChanges(){
         var shell=ui.CoreWebView2;
         Check(await shell.ExecuteScriptAsync("(()=>{const old=S;S={...S,offerDefault:true};notice();const ok=!!document.querySelector('#notice [data-cmd=chooseDefault]');S=old;notice();return ok})()")=="true","Windows default offer and settings action");
-        Check(await shell.ExecuteScriptAsync("(()=>{const old=S;S={...S,store:true};notice();const ok=!!document.querySelector('#notice [data-cmd=sponsor]');S=old;notice();return ok})()")=="true","Store page installation prompt");
+        Check(await shell.ExecuteScriptAsync("(()=>{const old=S;S={...S,store:'mnjggcdmjocbbbhaepdhchncahnbgone'};notice();const ok=!!document.querySelector('#notice [data-cmd=storeInstall]');S=old;notice();return ok})()")=="true","Store page installation prompt");
         Check(await shell.ExecuteScriptAsync("(()=>{const old=S;S={...S,googleBlocked:true};notice();const ok=!!document.querySelector('#notice [data-cmd=altSearch]');S=old;notice();return ok})()")=="true","Google recovery bar");
         var fixture=Path.Combine(dir,"opera-bookmarks");
         File.WriteAllText(fixture,"""
@@ -109,6 +128,13 @@ internal sealed partial class Browser
         Check(new Version("0.10.0")>new Version("0.2.0")&&Versions.Current.Build>=0,"Update version ordering");
         Check(GoogleChallenge("https://www.google.com/sorry/index",200)&&GoogleChallenge("https://www.google.com/search?q=a",429)&&!GoogleChallenge("https://google.com.evil.example/sorry/",429)&&GoogleQuery("https://www.google.com/sorry/index?continue=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3DSponsorBlock&q=opaque")=="SponsorBlock","Google challenge recognition and original query recovery");
         Check(IsSponsorPage("https://chromewebstore.google.com/detail/sponsorblock-for-youtube/"+SponsorId+"?hl=ru")&&!IsSponsorPage("https://other.invalid/detail/"+SponsorId),"SponsorBlock store URL routing");
+        Check(StorePackage.PageId("https://chromewebstore.google.com/detail/"+SponsorId+"?hl=ru")==SponsorId&&
+            StorePackage.PageId("https://chromewebstore.google.com/detail/item/invalid")==""&&
+            StorePackage.PageId("https://chromewebstore.google.com.evil.invalid/detail/"+SponsorId)==""&&
+            StorePackage.PageId("http://chromewebstore.google.com/detail/"+SponsorId)=="","Web Store host, scheme and item ID checks");
+        bool invalidCrx=false;
+        try{StorePackage.Verify(SponsorId,"not an extension"u8.ToArray());}catch(InvalidDataException){invalidCrx=true;}
+        Check(invalidCrx,"Malformed CRX rejected");
         bool rejected=false;
         try{CheckPackage([1,2,3]);}catch(InvalidDataException){rejected=true;}
         Check(rejected,"Reject altered SponsorBlock package");
@@ -254,6 +280,58 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("show()");
         await Until(()=>!wizardVisible);
         Check(chosenExports==null&&candidates.Count==0,"Closing wizard releases chosen folder and matches");
+    }
+    async Task TestWebStore(){
+        var profile=await Profile();
+        const string other="ddkjiahejlhfcafbddmgiahcphecmpfh";
+        int answered=0;
+        using var driver=new System.Windows.Forms.Timer{Interval=120};
+        driver.Tick+=(_,_)=>{
+            var box=OwnedForms.OfType<AyanaDialog>().FirstOrDefault(d=>d.Visible&&d.Text=="Установить расширение?");
+            if(box==null)return;
+            using var png=new Bitmap(box.Width,box.Height);
+            box.DrawToBitmap(png,box.ClientRectangle);
+            png.Save(Path.Combine(AppContext.BaseDirectory,"extension-permissions.png"),System.Drawing.Imaging.ImageFormat.Png);
+            var choice=answered++==0?DialogResult.Cancel:DialogResult.OK;
+            box.Controls.OfType<Button>().First(b=>b.DialogResult==choice).PerformClick();
+        };
+        driver.Start();
+        foreach(var id in new[]{SponsorId,other}){
+            New(StoreFixture+id);
+            await Until(()=>Active.Core!=null&&Active.NavigationId!=0&&!Active.Busy&&Active.Title=="Store fixture",20000);
+            await Task.Delay(300);
+            var core=Active.Core!;
+            var shell=ui.CoreWebView2;
+            Check(await shell.ExecuteScriptAsync("document.querySelector('#notice [data-cmd=storeInstall]')?.dataset.v==='"+id+"'")=="true","Store action for "+id);
+            if(id==SponsorId){
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mousePressed","x":60,"y":32,"button":"left","buttons":1,"clickCount":1}""");
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mouseReleased","x":60,"y":32,"button":"left","buttons":0,"clickCount":1}""");
+                await Task.Delay(650);
+                Program.Report("Store click dispatched "+(storeTarget==id)+" page "+Active.Title+" status "+storeStatus);
+                await Until(()=>storeTarget==id&&sponsorRequest==null,90000);
+                Check(answered==1&&(await profile.GetBrowserExtensionsAsync()).All(x=>x.Id!=id)&&Active.Title=="Store fixture","Store click routes to permission review and Cancel leaves no installation");
+            }
+            await shell.ExecuteScriptAsync("document.querySelector('#notice [data-cmd=storeInstall]').click()");
+            await Until(()=>storeTarget==id&&sponsorRequest!=null,7000);
+            await Until(()=>sponsorRequest==null,95000);
+            Program.Report("Store result "+storeStatus);
+            Check((await profile.GetBrowserExtensionsAsync()).Any(x=>x.Id==id&&x.IsEnabled),"Verified store package loaded with original ID "+id);
+            var prior=answered;
+            await InstallStore(id);
+            Check((await profile.GetBrowserExtensionsAsync()).Count(x=>x.Id==id)==1&&answered==prior,"Duplicate store install ignored");
+            await shell.ExecuteScriptAsync("show()");
+            var file=ManagedFolder(dir,id,m.Get("storeFolder."+id));
+            var ext=(await profile.GetBrowserExtensionsAsync()).Single(x=>x.Id==id);
+            await ext.RemoveAsync();
+            RemoveStoreFolder(id,m.Get("storeFolder."+id));
+            Check(!Directory.Exists(file),"Temporary extension files removed after uninstall");
+        }
+        driver.Stop();
+        var data=await StorePackage.Fetch(SponsorId,Microsoft.Web.WebView2.Core.CoreWebView2Environment.GetAvailableBrowserVersionString(),CancellationToken.None);
+        bool Reject(string id){try{StorePackage.Verify(id,data);return false;}catch(InvalidDataException){return true;}}
+        Check(Reject(other),"Web Store package for a different listing rejected");
+        data[^1]^=1;
+        Check(Reject(SponsorId),"Modified Web Store archive rejected");
     }
     async Task TestConnections(){
         var version=await Versions.Check();

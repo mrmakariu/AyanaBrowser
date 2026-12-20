@@ -50,6 +50,8 @@ internal sealed partial class Browser
         if(item!=null&&cmd=="toggleExt")await item.EnableAsync(!item.IsEnabled);
         if(item!=null&&cmd=="delExt"&&Confirm(T("Удалить расширение?","Remove extension?"),item.Name,T("Удалить","Remove"))){
             await item.RemoveAsync();
+            if(m.Prefs.Remove("storeFolder."+v,out var token)){RemoveStoreFolder(v,token);Dirty();}
+            if(storeTarget==v){storeTarget=storeStatus="";State(true);}
             if(item.Id==m.Get("sponsorId")){m.Prefs.Remove("sponsorId");sponsorStatus="";Dirty();State(true);}
         }
         Send(new{kind="extensions",items=(await profile.GetBrowserExtensionsAsync()).Where(IsUserExtension).Select(x=>new{x.Id,x.Name,x.IsEnabled})});
@@ -58,9 +60,11 @@ internal sealed partial class Browser
     DateTime lastUpdate;
     void Download(object? sender,CoreWebView2DownloadStartingEventArgs e){
         var op=e.DownloadOperation;
-        if(IsSponsorPage(Active.Url)&&Uri.TryCreate(op.Uri,UriKind.Absolute,out var download)&&
-           (download.Host=="clients2.google.com"||download.AbsolutePath.EndsWith(".crx",StringComparison.OrdinalIgnoreCase))){
-            e.Cancel=true;Panel("extensions");return;
+        // Never cancel a store download. The toolbar also works if a listing uses an unfamiliar button.
+        if(!guest&&sender==Active.Core&&StorePackage.PageId(Active.Url) is {Length:32} id&&
+            op.MimeType=="application/x-chrome-extension"){
+            storeTarget=id;
+            StoreUpdate(T("Для установки нажмите «Установить в Ayana».","Choose Install in Ayana to add this extension."));
         }
         string key=Guid.NewGuid().ToString("N");jobs[key]=op;
         op.BytesReceivedChanged+=(_,_)=>{if((DateTime.UtcNow-lastUpdate).TotalMilliseconds>400)Jobs("jobs","");};

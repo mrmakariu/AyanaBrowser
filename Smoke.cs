@@ -8,7 +8,14 @@ namespace Ayana;
 internal sealed partial class Browser
 {
     const string FixtureUrl="https://test.ayana.invalid/";
+    const string StoreFixture="https://chromewebstore.google.com/detail/ayana-test/";
     static void TestRoutes(CoreWebView2 core){
+        core.AddWebResourceRequestedFilter(StoreFixture+"*",CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
+        core.WebResourceRequested+=(_,e)=>{
+            if(!e.Request.Uri.StartsWith(StoreFixture,StringComparison.Ordinal))return;
+            var content=Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Store fixture</title><button style='width:200px;height:60px' onclick='document.title=123'>Установить</button>");
+            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
+        };
         core.AddWebResourceRequestedFilter(FixtureUrl+"*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested+=(_,e)=>{
             if(!e.Request.Uri.StartsWith(FixtureUrl))return;
@@ -239,6 +246,7 @@ internal sealed partial class Browser
             SelectPage(m.Tabs[0]);await Until(()=>Active.Core!=null&&!Active.Busy);
             Check(Active.Title=="Ayana web test","Restore unloaded page");
             await TestChanges();
+            if(Environment.GetEnvironmentVariable("AYANA_TEST_STORE")=="1")await TestWebStore();
             if(Environment.GetEnvironmentVariable("AYANA_TEST_CONNECTIONS")=="1")await TestConnections();
             var path=Environment.GetEnvironmentVariable("AYANA_TEST_DARKREADER");
             if(!string.IsNullOrEmpty(path)){

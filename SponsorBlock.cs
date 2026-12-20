@@ -12,9 +12,7 @@ internal sealed partial class Browser
     const string SponsorHash="7C8E3DC8B5E560B480AE8EFDF28F4F1101FCE0CC32434562A336A89E4962EDA3";
     CancellationTokenSource? sponsorRequest;
     string sponsorStatus="";
-    static bool IsSponsorPage(string address)=>Uri.TryCreate(address,UriKind.Absolute,out var uri)
-        &&uri.Scheme=="https"&&uri.Host=="chromewebstore.google.com"&&uri.AbsolutePath.StartsWith("/detail/")
-        &&uri.AbsolutePath.TrimEnd('/').EndsWith("/"+SponsorId,StringComparison.Ordinal);
+    static bool IsSponsorPage(string address)=>StorePackage.PageId(address)==SponsorId;
     static void CheckPackage(byte[] bytes){
         if(Convert.ToHexString(SHA256.HashData(bytes))!=SponsorHash)throw new InvalidDataException();
     }
@@ -44,7 +42,7 @@ internal sealed partial class Browser
             "Установить SponsorBlock 6.1.7 из официального выпуска ajayyy/SponsorBlock на GitHub?\nРасширение может изменять страницы YouTube, обращаться к sponsor.ajay.app, запускать скрипты и хранить данные.",
             "Install SponsorBlock 6.1.7 from the official ajayyy/SponsorBlock GitHub release?\nIt can modify YouTube pages, access sponsor.ajay.app, run scripts and store data."),"SponsorBlock",T("Установить","Install")))return;
         using var token=new CancellationTokenSource(TimeSpan.FromSeconds(70));
-        sponsorRequest=token;sponsorStatus=T("Проверяю установку…","Checking installation…");State();
+        storeTarget=storeStatus="";sponsorRequest=token;sponsorStatus=T("Проверяю установку…","Checking installation…");State();
         try{
             var profile=await Profile().WaitAsync(token.Token);
             var current=(await profile.GetBrowserExtensionsAsync().WaitAsync(token.Token)).FirstOrDefault(x=>x.Id==m.Get("sponsorId")||x.Id==SponsorId);

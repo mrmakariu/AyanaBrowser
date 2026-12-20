@@ -189,8 +189,9 @@ internal sealed partial class Browser
             case "cancelUpdate":updateStop?.Cancel();return;
             case "cancelSuggest":suggestStop?.Cancel();return;
             case "searchText":if(!string.IsNullOrWhiteSpace(v))Navigate(Addresses.Search(v,m.Get("engine")));return;
+            case "storeInstall":await InstallStore(v);return;
             case "sponsor":await Sponsor();return;
-            case "cancelSponsor":sponsorRequest?.Cancel();return;
+            case "cancelSponsor":if(!storeAdding)sponsorRequest?.Cancel();return;
             case "translate":await Translate();return;
             case "proxySettings":Process.Start(new ProcessStartInfo("ms-settings:network-proxy"){UseShellExecute=true});return;
             case "googleHelp":New("https://support.google.com/websearch/answer/86640?hl="+T("ru","en"));return;

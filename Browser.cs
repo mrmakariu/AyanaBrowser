@@ -143,7 +143,7 @@ internal sealed partial class Browser:Form
         if(!IsLive||m.Tabs.Count==0)return;
         var a=Active;
         Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
-        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=IsSponsorPage(a.Url),a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,t.Icon,t.Error}),
@@ -232,6 +232,7 @@ internal sealed partial class Browser:Form
             c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;State();}};
             c.NavigationStarting+=(_,e)=>{
                 if(t.View!=v)return;
+                if(StoreIntent(t,c,e))return;
                 if(!Addresses.Http(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
                 bool wasHidden=t.Error.Length!=0;
                 t.StartNavigation(e.NavigationId);
@@ -288,6 +289,12 @@ internal sealed partial class Browser:Form
             SetupProtection(c);
             WebDialogs(c);
             c.DownloadStarting+=Download;
+            if(!guest){
+                // If this runtime cannot intercept the store button, keep the native toolbar action.
+                try{await c.AddScriptToExecuteOnDocumentCreatedAsync(StoreClick);}
+                catch(System.Runtime.InteropServices.COMException){}
+            }
+            if(t.View!=v||!IsLive||closing)return;
             c.Navigate(t.Url);LayoutViews();
             if(focus && t==Active && v.Visible)v.Focus();
         }catch(Exception e){t.Drop();t.Error=e.Message;State();}finally{pending.Remove(t);}

@@ -38,9 +38,12 @@ const pb=(p,cl='')=>b(labels()[p][0],'panel',labels()[p][1],p,cl+(p===panel?' se
 paths.languages='<path d="M2 5h12M8 2v3M4 9l7 7M12 5c-1 6-5 10-10 13M12 22l5-13 5 13M14 18h6"/>'
 const translateTitle=()=>S.translating?t('Остановить','Stop'):S.translated?t('Показать оригинал','Show original'):t('Перевести страницу','Translate page')
 const translateTarget=()=>select('target',t('Язык перевода','Translate to'),[['ru','Русский'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français'],['ja','日本語'],['zh','中文']],t('ru','en'))
-const sponsorAction=()=>S.installing?btn(t('Отменить','Cancel'),'cancelSponsor','','soft'):btn(t('Установить SponsorBlock','Install SponsorBlock'),'sponsor')
+const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
+const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
+const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
+const sponsorAction=()=>S.installing&&S.storeTarget?'':S.installing?btn(t('Отменить','Cancel'),'cancelSponsor','','soft'):btn(t('Установить SponsorBlock','Install SponsorBlock'),'sponsor')
 const sponsorBox=()=>`<div class="sponsorBox"><strong>SponsorBlock · YouTube</strong>${p(t('Версия 6.1.7 с GitHub. Браузер сверит контрольную сумму перед установкой.','Version 6.1.7 from GitHub. The package checksum is verified before installation.'))}${S.sponsorStatus?p(S.sponsorStatus):''}${sponsorAction()}</div>`
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.4.0')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.4.1')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function notice(){
@@ -48,12 +51,13 @@ function notice(){
  const msg=str=>`<span class="message">${esc(str)}</span>`
  if(S.translating||S.translated)value=ico('languages')+msg(S.translationInfo)+btn(translateTitle(),'translate','','soft')
  else if(S.googleBlocked)value=ico('triangle-alert')+msg(t('Google проверяет трафик. Пройдите проверку на странице. Если IP меняется, проверьте VPN или прокси.','Google is checking traffic. Complete the challenge below. If your IP changes, check your VPN or proxy.'))+btn(t('Прокси Windows','Windows proxy'),'proxySettings','','soft')+btn(t('Справка Google','Google Help'),'googleHelp','','soft')+btn(t('Искать в DuckDuckGo','Search DuckDuckGo'),'altSearch')
- else if(S.store&&!S.guest)value=ico('puzzle')+msg(S.sponsorStatus||t('Для WebView2 доступна установка из выпуска SponsorBlock на GitHub.','Install the SponsorBlock GitHub release for WebView2.'))+sponsorAction()+pb('extensions')
+ else if(S.store&&!S.guest)value=ico('puzzle')+msg(storeNotice())+storeAction()+pb('extensions')
  else if(!A.url&&S.newer)value=ico('download')+msg(S.updateStatus)+btn(t('Меню','Menu'),'panel','menu','soft')
  else if(S.offerDefault)value=ico('globe')+msg(t('Сделать AyanaBrowser браузером по умолчанию?','Make AyanaBrowser your default browser?'))+btn(t('Выбрать в Windows','Choose in Windows'),'chooseDefault')+btn(t('Позже','Later'),'later','','soft')+b('x','noDefault',t('Больше не предлагать','Don’t ask again'))
  update('#notice',value)
  $('#notice').hidden=!value
  if($('#releaseCard'))update('#releaseCard',releaseBox())
+ if($('#storeCard'))update('#storeCard',storeBox())
  if($('#sponsorCard'))update('#sponsorCard',sponsorBox())
 }
 function tile(x){ 
@@ -346,7 +350,7 @@ function panelHTML(){
  case 'quick':return field('qname',t('Название','Name'))+field('qurl','https://',A.url)+btn(add,'addQuick')+list(D.quick,'delQuick')
  case 'downloads':return items.map(o=>`<div class="card"><div>${esc(o.file)}</div><small>${esc(o.state)} · ${(o.bytesReceived/1048576).toFixed(2)} MB</small><progress value="${o.bytesReceived}" max="${o.totalBytesToReceive||1}"></progress><div class="line">${o.state==='Completed'?b('folder','reveal',t('Открыть папку','Show in folder'),o.id):o.canResume?b('play','resume','▶',o.id):o.state==='InProgress'?b('pause','pause','II',o.id)+b('x','cancel',del,o.id):''}</div></div>`).join('')||empty()
  case 'tasks':return btn(refresh,'tasks')+' '+btn(t('Выгрузить фоновые','Unload background'),'hibernate','','soft')+h(t('Рабочая память','Working set')+' · '+items.reduce((sum,o)=>sum+o.mb,0)+' MB')+items.map(o=>`<div class="row"><small>${o.pid}</small><span class="grow">${esc(o.type)}</span><b>${o.mb} MB</b></div>`).join('')+pr('tabs')
- case 'extensions':return S.guest?p(t('В гостевом окне расширения выключены.','Disabled for guests.')):'<div id="sponsorCard">'+sponsorBox()+'</div>'+p(t('Поддерживаются распакованные расширения Manifest V3 в пределах API WebView2. Папку после установки перемещать нельзя.','Unpacked Manifest V3 within WebView2 API limits. Keep the source folder in place.'))+toggle('developer',t('Режим разработчика','Developer mode'))+(on('developer')?btn(t('Загрузить из папки','Load folder'),'install'):'')+items.map(o=>`<div class="card"><b>${esc(o.name)}</b><p>${esc(o.id)}</p>${btn(o.isEnabled?t('Выключить','Disable'):t('Включить','Enable'),'toggleExt',o.id,'soft')} ${b('trash','delExt',del,o.id)}</div>`).join('')
+ case 'extensions':return S.guest?p(t('В гостевом окне расширения выключены.','Disabled for guests.')):'<div id="storeCard">'+storeBox()+'</div><div id="sponsorCard">'+sponsorBox()+'</div>'+p(t('Откройте страницу расширения в Chrome Web Store и нажмите «Установить в Ayana». Доступны расширения Manifest V3 в пределах API WebView2.','Open an extension in the Chrome Web Store and select Install in Ayana. Supports Manifest V3 within WebView2 API limits.'))+row('puzzle',t('Открыть Chrome Web Store','Open Chrome Web Store'),'open','https://chromewebstore.google.com/category/extensions')+toggle('developer',t('Режим разработчика','Developer mode'))+(on('developer')?btn(t('Загрузить из папки','Load folder'),'install'):'')+items.map(o=>`<div class="card"><b>${esc(o.name)}</b><p>${esc(o.id)}</p>${btn(o.isEnabled?t('Выключить','Disable'):t('Включить','Enable'),'toggleExt',o.id,'soft')} ${b('trash','delExt',del,o.id)}</div>`).join('')
  case 'profiles':return items.map(o=>row(o.locked?'lock':o.id===S.profile?'check':'user',o.name,'switch',o.id)).join('')+row('venetian-mask',t('Гостевое окно','Guest mode'),'guest')+field('profileName',t('Имя профиля','Profile name'))+btn(t('Создать','Create'),'createProfile')+(S.guest?'':' '+btn(t('Переименовать','Rename'),'renameProfile','','soft')+row('key-round',items.find(o=>o.id===S.profile)?.locked?t('Снять пароль','Remove lock'):t('Пароль при входе','Set startup password'),'lock')+p(t('Пароль проверяется при открытии профиля. Это локальная блокировка интерфейса.','The password locks the interface when opening this profile.'))+h(t('Копия данных оболочки','Application backup'))+p(t('Вкладки, закладки, история, заметки и настройки. Восстановление под той же учётной записью Windows. Без паролей сайтов и cookies.','Tabs, bookmarks, history, notes and settings. Restore on this Windows account. Excludes website credentials and cookies.'))+row('archive',t('Сохранить копию','Back up'),'backup')+row('archive',t('Восстановить','Restore'),'restoreBackup'))
  case 'sources':return wizard(items)
  case 'settings':return toggle('updates',t('Проверять обновления раз в сутки','Check for updates daily'),true)+h(t('Браузер по умолчанию','Default browser'))+(S.chosen?p(t('AyanaBrowser открывает ссылки HTTP и HTTPS.','AyanaBrowser opens HTTP and HTTPS links.')):btn(t('Выбрать в Windows','Choose in Windows'),'chooseDefault')+toggle ('noDefault',t('Не предлагать при запуске','Hide startup prompt')))+h(t('Язык и звук','Language and sound'))+toggle('tabSound',t('Звук открытия и закрытия вкладок','Tab sounds'),true)+translateTarget()+select('lang','Язык / Language',[['ru','Русский'],['en','English']],'ru')+prs('appearance profiles privacy password keys extensions sources')+h(t('Поиск','Search'))+select('engine',t('Поисковая система','Search engine'),[['https://www.google.com/search?q={q}','Google'],['https://ya.ru/search/?text={q}','Яндекс'],['https://duckduckgo.com/?q={q}','DuckDuckGo'],['https://www.bing.com/search?q={q}','Bing'],['https://search.brave.com/search?q={q}','Brave']])+
@@ -507,17 +511,22 @@ function placeSuggestions(){
  const below=innerHeight-ref.bottom, above=ref.top
  const up=searchBox.id==='query'&&below<220&&above>below
  Object.assign(searchPopup.style,{width:width+'px',left:Math.max(12,Math.min(ref.left,innerWidth-width-12))+'px',
-  maxHeight:Math.max(92,Math.min(330,(up?above:below)-22))+'px',bottom:up?(innerHeight-ref.top+7)+'px':'auto',top:up?'auto':(ref.bottom+7)+'px'})
+  maxHeight:Math.max(92,Math.min(410,(up?above:below)-22))+'px',bottom:up?(innerHeight-ref.top+7)+'px':'auto',top:up?'auto':(ref.bottom+7)+'px'})
  const live=searchBox.id==='url'&&!!(A.url||S.split)
  searchSpace.hidden=!live
  if(live)searchSpace.style.height=searchPopup.offsetHeight+12+'px'
  layout()
 }
+function suggestLabel(row){
+ const prefix=typed.trimStart()
+ if(row.cmd!=='searchText'||!row.label.toLocaleLowerCase().startsWith(prefix.toLocaleLowerCase()))return esc(row.label)
+ return esc(row.label.slice(0,prefix.length))+'<strong>'+esc(row.label.slice(prefix.length))+'</strong>'
+}
 function paintSuggestions(){
  const el=searchBox
  if(!el)return
  searchPopup.innerHTML=searchRows.map((x,i)=>`<button id="sug-${i}" role="option" aria-selected="${i===searchIndex}" tabindex="-1" data-pick="${i}">
-  ${ico(x.icon)}<span class="grow cut">${esc(x.label)}</span><small class="cut">${esc(x.hint)}</small>${ico('arrow-right')}</button>`).join('')
+  ${ico(x.icon)}<span class="grow cut">${suggestLabel(x)}</span><small class="cut">${esc(x.hint)}</small>${ico('arrow-right')}</button>`).join('')
  el.setAttribute('role','combobox');el.setAttribute('aria-autocomplete','list');el.setAttribute('aria-controls','suggestList')
  el.setAttribute('aria-expanded','true')
  if(searchIndex>=0)el.setAttribute('aria-activedescendant','sug-'+searchIndex)
@@ -543,21 +552,23 @@ function startSuggest(el,online){
  if(!on('suggest',true)||!el.value.trim()||el.value.length>180){hideSuggestions();return}
  clearTimeout(searchTimer);post('cancelSuggest')
  const seq=String(++searchSeq)
- searchBox=el;typed=el.value;searchIndex=-1
- const text=typed.trim()
- localRows=localMatches(text)
+ searchBox=el;typed=el.value;searchIndex=-1;searchPopup.scrollTop=0
+ const text=typed.trimStart()
+ localRows=localMatches(text.trimEnd())
  searchRows=[{icon:'search',label:text,hint:t('Поиск или переход','Search or open'),value:text,cmd:'go'},...localRows]
  paintSuggestions()
- if(online&&on('onlineSuggest',true)&&!S.guest&&text.length>=2){
-  searchTimer=setTimeout(()=>{if(String(searchSeq)===seq&&document.activeElement===el)post('suggest',text,seq)},300)
+ if(online&&on('onlineSuggest',true)&&!S.guest&&text.length>=1){
+  searchTimer=setTimeout(()=>{if(String(searchSeq)===seq&&document.activeElement===el)post('suggest',text,seq)},170)
  }
 }
 function receiveSuggestions(msg){
- if(!searchBox||msg.revision!==String(searchSeq)||msg.text!==typed.trim()||document.activeElement!==searchBox||searchIndex>=0)return
- const list=msg.items.filter(x=>x.toLowerCase()!==msg.text.toLowerCase()).slice(0,5).map(x=>({
-  icon:'search',label:x,hint:'',value:x,cmd:'searchText'
+ if(!searchBox||msg.revision!==String(searchSeq)||msg.text!==typed.trimStart()||document.activeElement!==searchBox||searchIndex>=0)return
+ const list=msg.items.filter(x=>x.toLowerCase()!==msg.text.trimEnd().toLowerCase()).slice(0,10).map((x,i)=>({
+  icon:'search',label:x,hint:i===0?msg.provider||'':'',value:x,cmd:'searchText'
  }))
- searchRows=[searchRows[0],...localRows.slice(0,2),...list,...localRows.slice(2)].slice(0,8)
+ if(!list.length)return
+ searchRows=[...list,...localRows]
+ searchPopup.scrollTop=0
  paintSuggestions()
 }
 function pickSuggestion(index){
