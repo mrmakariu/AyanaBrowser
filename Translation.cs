@@ -8,9 +8,16 @@ namespace Ayana;
 internal sealed partial class Browser
 {
     Func<string,string>? fixtureAnswer;
-    async Task<string> Completion(string system,string prompt,CancellationToken cancel){
+    const string DefaultEndpoint="http://127.0.0.1:11434/v1/chat/completions";
+    record ChatMessage(string Role,string Content);
+    Func<IReadOnlyList<ChatMessage>,CancellationToken,Task<string>>? fixtureChat;
+    async Task<string> Completion(string system,string prompt,CancellationToken cancel,List<ChatMessage>? context=null){
+        List<ChatMessage> messages=[new("system",system)];
+        if(context!=null)messages.AddRange(context);
+        messages.Add(new("user",prompt));
+        if(Program.Test&&fixtureChat!=null&&context!=null)return await fixtureChat(messages,cancel);
         if(Program.Test&&fixtureAnswer!=null)return fixtureAnswer(prompt);
-        var endpoint=m.Get("endpoint","http://127.0.0.1:11434/v1/chat/completions");
+        var endpoint=m.Get("endpoint",DefaultEndpoint);
         var model=m.Get("model","llama3.2");
         if(!Addresses.Http(endpoint))throw new Exception("URL");
         var uri=new Uri(endpoint);
@@ -18,8 +25,7 @@ internal sealed partial class Browser
         using var request=new HttpRequestMessage(HttpMethod.Post,uri);
         var key=m.Get("apiKey");
         if(!string.IsNullOrEmpty(key))request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
-        request.Content=JsonContent.Create(new{model,stream=false,messages=new[]{
-            new{role="system",content=system},new{role="user",content=prompt}}});
+        request.Content=JsonContent.Create(new{model,stream=false,messages});
         using var response=await client.SendAsync(request,cancel);
         response.EnsureSuccessStatusCode();
         using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));

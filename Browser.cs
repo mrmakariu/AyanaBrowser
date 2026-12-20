@@ -46,7 +46,7 @@ internal sealed partial class Browser:Form
         StartPosition=FormStartPosition.CenterScreen;
         if(!Program.Test && m.On("max",true)) WindowState=FormWindowState.Maximized;
         if(Program.Test) {StartPosition=FormStartPosition.Manual; Location=new(-25000,-25000);}
-        Controls.Add(ui);ui.KeyDown+=KeysDown;
+        Controls.Add(ui);Controls.Add(tabCard);ui.KeyDown+=KeysDown;
         Shown+=async(_,_)=>{try{await Init();}catch(Exception e){Program.Error(e);Close();}};
         write.Tick+=(_,_)=>{write.Stop();Save();};
         idle.Tick+=(_,_)=>Hibernate();
@@ -55,9 +55,10 @@ internal sealed partial class Browser:Form
         FormClosing+=OnExit;
         FormClosed+=(_,_)=>{miniWatch.Dispose();idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
         gestures.Tick+=Gesture;
-        Deactivate+=(_,_)=>{gestures.Stop();gestureStart=null;};
+        Deactivate+=(_,_)=>{HideTabCard();gestures.Stop();gestureStart=null;};
         Activated+=(_,_)=>gestures.Enabled=m.On("gestures");
         Resize+=(_,_)=>{
+            HideTabCard();
             Padding=WindowState==FormWindowState.Normal&&!full&&!Program.Test?new Padding(4):Padding.Empty;
             if(IsLive)Send(new{kind="size",max=WindowState==FormWindowState.Maximized});
         };
@@ -143,7 +144,9 @@ internal sealed partial class Browser:Form
     bool stateQueued,statePending;
     void State(bool data=false){
         if(!IsLive||m.Tabs.Count==0)return;
+        foreach(var p in thumbnails.Keys.Where(p=>p.View==null).ToArray())ForgetPreview(p);
         CheckEditorPage();
+        if(previewPage!=null&&(!m.Tabs.Contains(previewPage)||previewPage.Asleep||!m.On("tabPreview",true)))HideTabCard();
         // Chromium sends title, history, source and loading notifications in bursts.
         // Keep explicit model changes synchronous, merge transient events in one UI turn.
         if(data){
@@ -184,7 +187,8 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
-        CloseExtensionView();
+        ResetPreviews();CloseExtensionView();
+        foreach(var turn in chatRequests.Values.ToArray())turn.Cancel();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
         sponsorRequest?.Cancel();
@@ -208,8 +212,8 @@ internal sealed partial class Browser:Form
                 var rect=viewport;
                 if(b!=null){rect.Width=(rect.Width-4)/2;if(t==b)rect.X+=rect.Width+4;}
                 if(v.Bounds!=rect)v.Bounds=rect;
-                if(!v.Visible){v.BringToFront();v.Visible=true;}
-            }else if(v.Visible)v.Visible=false;
+                if(exiting.Remove(t)||!v.Visible){v.BringToFront();v.Visible=true;}
+            }else if(v.Visible&&!exiting.ContainsKey(t))_=HideView(t);
             SetMemory(t,t!=a&&t!=b&&CanSleep(t));
         }
     }
@@ -266,6 +270,8 @@ internal sealed partial class Browser:Form
                 if(StoreIntent(t,c,e))return;
                 if(!Addresses.Http(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
                 bool wasHidden=t.Error.Length!=0||t.DownloadOnly;
+                if(previewPage==t)HideTabCard();
+                ForgetPreview(t);
                 t.StartNavigation(e.NavigationId,e.Uri);
                 if(wasHidden)LayoutViews();
                 State();
@@ -317,7 +323,11 @@ internal sealed partial class Browser:Form
                     if(t.View==v&&(Active==t||Other==t))BeginInvoke(async()=>await MiniSignal(t));
                     return;
                 }
-                if(e.IsUserInitiated&&Addresses.Http(e.Uri))BeginInvoke(()=>New(e.Uri));
+                if(e.IsUserInitiated&&Addresses.Http(e.Uri)){
+                    string url=e.Uri;
+                    bool background=e.Name=="ayana-open-in-background";
+                    BeginInvoke(()=>{if(IsLive&&t.View==v)New(url,t.Space,background);});
+                }
             };
             c.WindowCloseRequested+=(_,_)=>BeginInvoke(()=>Remove(t));
             c.ContainsFullScreenElementChanged+=(_,_)=>{if(t==Active&&full!=c.ContainsFullScreenElement)BeginInvoke(Full);};
@@ -330,6 +340,8 @@ internal sealed partial class Browser:Form
             WebDialogs(c);
             c.DownloadStarting+=(_,e)=>Download(t,c,e);
             await PrepareVideo(t,c);
+            try{await c.AddScriptToExecuteOnDocumentCreatedAsync(MiddleLinks);}
+            catch(COMException){}
             if(t.View!=v||!IsLive||closing)return;
             if(!guest){
                 // If this runtime cannot intercept the store button, keep the native toolbar action.
@@ -352,6 +364,7 @@ internal sealed partial class Browser:Form
         LayoutViews();State();Dirty();
     }
     void SelectPage(Page t){
+        HideTabCard();
         if(!m.Tabs.Contains(t))return;
         if(m.Active!=t.Id)Active.Used=DateTime.UtcNow;
         split="";m.Space=t.Space;m.Active=t.Id;t.Used=DateTime.UtcNow;
@@ -360,12 +373,30 @@ internal sealed partial class Browser:Form
         else if(t.View==null)_=LoadPage(t);
         else t.View.Focus();
     }
-    void New(string url="",string? space=null){
+    // Tag just the trusted middle click. The regular new-window path checks the
+    // user gesture and URL; web messages stay disabled on every site and frame.
+    const string MiddleLinks="""
+        (() => {
+          const open=window.open.bind(window)
+          window.addEventListener('auxclick',e=>{
+            if(!e.isTrusted||e.button!==1||e.defaultPrevented)return
+            const a=e.composedPath().find(x=>x instanceof HTMLAnchorElement||x instanceof HTMLAreaElement)
+            if(!a||!a.hasAttribute('href')||a.hasAttribute('download')||!/^https?:$/.test(a.protocol))return
+            e.preventDefault()
+            open(a.href,'ayana-open-in-background')
+          },true)
+        })()
+        """;
+    void New(string url="",string? space=null,bool background=false){
         TabSound(true);
         var t=new Page{Url=url,Space=space??m.Space};
-        m.Tabs.Add(t);SelectPage(t);
+        m.Tabs.Add(t);
+        if(!background){SelectPage(t);return;}
+        State();Dirty();
+        if(url!="")_=LoadPage(t,false);
     }
     void Remove(Page t){
+        HideTabCard();
         if(!m.Tabs.Contains(t))return;
         TabSound(false);
         int i=m.Tabs.IndexOf(t);
@@ -373,7 +404,7 @@ internal sealed partial class Browser:Form
         bool current=t.Id==m.Active;
         if(split==t.Id)split="";
         if(t==miniPage)SetMini(null);
-        t.Drop();m.Tabs.Remove(t);
+        ForgetPreview(t);t.Drop();m.Tabs.Remove(t);
         var next=m.Tabs.Skip(i).FirstOrDefault(x=>x.Space==m.Space)??m.Tabs.LastOrDefault(x=>x.Space==m.Space);
         if(current){
             if(next==null){

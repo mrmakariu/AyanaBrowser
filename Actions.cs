@@ -12,7 +12,7 @@ internal sealed partial class Browser
         ["Ctrl+D"]="mark",["Ctrl+J"]="downloads",["Ctrl+H"]="history",["Ctrl+Shift+B"]="marks",
         ["Ctrl+K"]="palette",["Ctrl+Shift+A"]="tabs",["Ctrl+Shift+N"]="guest",["Ctrl+R"]="reload",
         ["F5"]="reload",["F11"]="full",["Alt+Left"]="back",["Alt+Right"]="forward",["Alt+Home"]="new",
-        ["Alt+B"]="toggleRail",["Alt+P"]="pip",
+        ["Alt+A"]="aya",["Alt+B"]="toggleRail",["Alt+P"]="pip",
         ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="shot",["Ctrl+P"]="print"
     };
     void KeysDown(object? sender,KeyEventArgs e){
@@ -49,8 +49,11 @@ internal sealed partial class Browser
         }
         if(!IsLive)return;
         switch(cmd){
+            case "previewOff":HideTabCard();return;
+            case "preview":
             case "layout":
                 int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
+                if(cmd=="preview"){await ShowTabCard(v,new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h")),k=="vertical");return;}
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
                 viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
             case "extView":await OpenExtensionView(v,k=="options");return;
@@ -59,6 +62,7 @@ internal sealed partial class Browser
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
                 m.Prefs[k]=v;
+                if(k=="tabPreview"&&!m.On(k,true))ResetPreviews();
                 if(k is "shield" or "hideAds")UpdateShield();
                 if(k=="gestures")gestures.Enabled=m.On(k);
                 if(k is "keep" or "sleep" or "eco" or "low" or "limit")Hibernate();
@@ -83,7 +87,9 @@ internal sealed partial class Browser
                 if(m.Tabs.Find(x=>x.Id==k) is Page g)g.Group=Short(v,32);break;
             case "fault":if(Program.Test)Program.Report("JS ERROR "+v);return;
             case "suggest":await Suggest(v,k);return;
-            case "ai":await Chat(v,k);return;
+            case "chatList":case "chatNew":case "chatSwitch":case "chatRename":case "chatDelete":case "chatStop":
+                ChatAction(cmd,v,k);return;
+            case "ai":await Chat(v,k,Get("thread"));return;
             case "migrate":await Migrate(v,Get("marks")=="True",Get("history")=="True",Get("prefs")=="True",Get("logins"),Get("sessions"));return;
             default:await Command(cmd,v);return;
         }
@@ -106,6 +112,9 @@ internal sealed partial class Browser
             case "full":Full();return;
             case "focus":ui.Focus();Send(new{kind="focus"});return;
             case "new":New();return;
+            case "background":
+                if(v==""||Addresses.Http(v))New(v,background:true);
+                return;
             case "home":Navigate("");return;
             case "go":case "open":
                 var url=Addresses.Resolve(v,m.Get("engine"));

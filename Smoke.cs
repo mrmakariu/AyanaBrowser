@@ -184,7 +184,7 @@ internal sealed partial class Browser
             using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"preview.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             Check(await core.ExecuteScriptAsync("document.querySelectorAll('.link').length===7 && document.querySelectorAll('.card').length>=2")=="true","Home widgets and shortcuts");
             Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
-            await CheckScenes();
+            await CheckScenes();await TestConversations();
             await TestSearchAndUpdates();
             await core.ExecuteScriptAsync("post('pref','en','lang')");
             await Until(()=>En);
@@ -241,6 +241,7 @@ internal sealed partial class Browser
             Check(Active.View!.Left==viewport.Left&&Active.View.Right==viewport.Right,"Settings drawer and site alignment");
             await core.ExecuteScriptAsync("show()");
             await Until(()=>Active.View!.Width==oldWidth);
+            await TestMiddle();await TestTabCard();
             await TestRailAndPlayer();
             await CheckDownload();await CheckShield();
             await CheckButtons(ext.Id,true);

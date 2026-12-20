@@ -70,7 +70,7 @@ internal sealed partial class Browser
         var shell=ui.CoreWebView2;
         async Task<bool> Is(string expression)=>await shell.ExecuteScriptAsync(expression)=="true";
         async Task Preview(string key){
-            await Task.Delay(350);
+            await Task.Delay(570);
             using var png=File.Create(Path.Combine(AppContext.BaseDirectory,key+"-preview.png"));
             await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
         }
@@ -86,7 +86,26 @@ internal sealed partial class Browser
         Check(await Is("$('#menuScene').dataset.art===$('#hero').dataset.art&&$('#menuScene').innerText.includes('07:30')"),"Main menu and home use the same local time");
         await shell.ExecuteScriptAsync("$('#menuScene').click()");
         await Preview("themes");
-        Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.wallTile img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
+        Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.wallTile:not(.seasonTile) img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
+        Check(await Is("document.querySelectorAll('.seasonTile img').length===4&&[...document.querySelectorAll('.seasonTile img')].every(x=>x.naturalWidth===444)"),"Four seasonal choices decode");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=season]').click()");
+        await Until(()=>m.Get("wallMode")=="season");await Task.Delay(240);
+        Check(await Is("Array.from({length:12},(_,i)=>seasonFor(new Date(2026,i,1))).join(',')==='winter,winter,spring,spring,spring,summer,summer,summer,autumn,autumn,autumn,winter'"),"All twelve months select the expected local season");
+        await shell.ExecuteScriptAsync("show()");
+        foreach(var (month,key) in new[]{(11,"winter"),(3,"spring"),(7,"summer"),(9,"autumn")}){
+            await shell.ExecuteScriptAsync($"clock(new Date(2026,{month},10,12,25));imageTest.src=$('#hero').dataset.art");
+            await Task.Delay(240);await Preview(key);
+            Check(await Is($"imageTest.naturalWidth>1800&&$('#hero').dataset.art==='scene-{key}.webp'&&document.body.dataset.season==='{key}'"),"Seasonal artwork "+key);
+        }
+        await shell.ExecuteScriptAsync("show('menu')");
+        Check(await Is("!motionOK()||getComputedStyle($('#drawer')).animationName==='menuIn'"),"Menu entrance honors motion setting");
+        await shell.ExecuteScriptAsync("post('pref','0','motion')");
+        await Until(()=>!m.On("motion",true));await Task.Delay(160);
+        Check(await Is("!document.querySelector('.seasonFX i')&&getComputedStyle($('#drawer')).animationName==='none'"),"Reduced motion removes menu and seasonal animation");
+        m.Prefs.Remove("motion");m.Prefs["eco"]="1";State(true);await Task.Delay(150);
+        Check(await Is("!motionOK()&&!document.querySelector('.seasonFX i')"),"Eco mode removes seasonal motion");
+        m.Prefs.Remove("eco");State(true);await Task.Delay(180);
+        await shell.ExecuteScriptAsync("show('appearance')");
         await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=evening]').click()");
         await Until(()=>m.Get("wallMode")=="evening");await Task.Delay(150);
         Check(await Is("sceneSource(6)==='scene-evening.webp'&&sceneSource(23)==='scene-evening.webp'"),"Manual background stays fixed across hours");
@@ -118,6 +137,132 @@ internal sealed partial class Browser
         Check(await Is("testRenders===1&&testTab===$('.tab.active')&&S.tabs.at(-1).title==='Burst 10'"),"State bursts merged and unchanged tab DOM reused");
         await shell.ExecuteScriptAsync("render=savedRender;delete window.testTab;delete window.savedRender;delete window.imageTest");
         m.Tabs.Remove(extra);State(true);await Task.Delay(200);
+    }
+    async Task TestConversations(){
+        var shell=ui.CoreWebView2;
+        async Task<bool> Is(string expression)=>await shell.ExecuteScriptAsync(expression)=="true";
+        async Task Preview(string key){
+            await Task.Delay(420);
+            using var png=File.Create(Path.Combine(AppContext.BaseDirectory,key+"-preview.png"));
+            await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
+        }
+        try{
+            var delayed=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            List<ChatMessage> sent=[];
+            fixtureChat=(messages,cancel)=>{
+                sent=messages.ToList();
+                return sent.Last().Content switch{
+                    "Идеи для вечера"=>delayed.Task.WaitAsync(cancel),
+                    "Подожди"=>Task.Delay(30000,cancel).ContinueWith(_=>"late",cancel),
+                    "Теги"=>Task.FromResult("<b id='notMarkup'>пример</b>"),
+                    "Какой получится цвет?"=>Task.FromResult("Если смешать розовый и небесно-голубой, получится мягкий сиреневый. Для фона можно взять #B8A1DB."),
+                    _=>Task.FromResult("Попробуй тёплый абрикосовый #FFD0A8 для акцентов. Он хорошо сочетается с сиреневым.")
+                };
+            };
+            await shell.ExecuteScriptAsync("show('menu');document.querySelector('[data-cmd=panel][data-v=aya]').click()");
+            await Until(()=>book!=null);await Preview("welcome");
+            Check(await Is("panel==='aya'&&!!$('#question')&&$('#chatPicker').length===1&&!!$('.hello')"),"Ayana opens from the menu with a new chat");
+            var first=SelectedChat();
+            await shell.ExecuteScriptAsync("$('#question').value='Идеи для вечера';$('#question').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter'}))");
+            await Until(()=>chatRequests.Count==1);
+            await shell.ExecuteScriptAsync("$('#question').value='Черновик';rememberDraft();document.querySelector('[data-cmd=chatNew]').click()");
+            await Until(()=>SelectedChat()!=first);await Task.Delay(220);
+            var second=SelectedChat();
+            await shell.ExecuteScriptAsync("$('#question').value='Какой получится цвет?';$('#ask').click()");
+            await Until(()=>second.Turns.Count==1&&second.Turns[0].Answer!="");
+            Check(sent.Count==2&&sent[1].Role=="user"&&!sent[1].Content.Contains("<pages>"),"New chat has independent context and no page data");
+            delayed.SetResult("Можно сходить на прогулку.");
+            await Until(()=>chatRequests.Count==0);await Task.Delay(180);
+            Check(first.Turns[0].Answer.Contains("прогулку")&&await Is("!$('#transcript').innerText.includes('прогулку')"),"Background reply stays in the original conversation");
+            await shell.ExecuteScriptAsync("chatCommand('renameChat');$('#chatTitle input').value='Палитра для иллюстрации';chatCommand('saveChatName');$('#question').value='А что добавить для контраста?';$('#ask').click()");
+            await Until(()=>second.Turns.Count==2&&second.Turns[1].Answer!="");await Task.Delay(120);
+            Check(second.Name.StartsWith("Палитра")&&sent.Select(x=>x.Role).SequenceEqual(new[]{"system","user","assistant","user"})&&sent[2].Content==second.Turns[0].Answer,"Renamed chat sends only its own previous exchange");
+            await Preview("chat");
+            await shell.ExecuteScriptAsync("$('#chatPicker').selectedIndex=1;$('#chatPicker').dispatchEvent(new Event('change',{bubbles:true}))");
+            await Until(()=>SelectedChat()==first);await Task.Delay(200);
+            Check(await Is("$('#question').value==='Черновик'&&$('#transcript').innerText.includes('прогулку')"),"Chat picker restores draft and conversation");
+            await shell.ExecuteScriptAsync("$('#question').value='Подожди';$('#ask').click()");
+            await Until(()=>chatRequests.Count==1);await Task.Delay(120);
+            await shell.ExecuteScriptAsync("$('#ask').click()");
+            await Until(()=>chatRequests.Count==0);
+            Check(first.Turns.Last().Error!=""&&first.Turns.Last().Answer=="","Stop cancels pending response");
+            await Chat("Теги","chat");await Task.Delay(180);
+            Check(await Is("!$('#notMarkup')&&$('#transcript').innerText.includes('notMarkup')"),"Model output is displayed as inert text");
+            Check(ContextOf(first,"https://different.invalid").Count==0,"Switching AI provider starts fresh context");
+            book=null;
+            Check(SelectedChat().Id==first.Id&&book!.Items.Count==2&&book.Items[0].Name==second.Name&&
+                !Encoding.UTF8.GetString(File.ReadAllBytes(BookPath)).Contains("Палитра"),"Protected chat file round-trips the active chat and history");
+            using var confirm=new System.Windows.Forms.Timer{Interval=80};
+            confirm.Tick+=(_,_)=>{
+                var box=OwnedForms.OfType<AyanaDialog>().FirstOrDefault(d=>d.Visible&&d.Text=="Удалить чат?");
+                box?.Controls.OfType<Button>().First(b=>b.DialogResult==DialogResult.OK).PerformClick();
+            };
+            confirm.Start();
+            var interrupted=Chat("Подожди","chat",first.Id);
+            ChatAction("chatDelete",first.Id,"");
+            await interrupted;confirm.Stop();
+            book=null;
+            Check(SelectedChat().Id==second.Id&&book!.Items.Count==1&&!chatRequests.Any(),"Deleting a pending chat cancels it and preserves the other chat");
+            await shell.ExecuteScriptAsync("show('menu');run('dismiss')");
+            await Task.Delay(350);
+            Check(await Is("panel===''&&$('#drawer').hidden"),"Menu closes after animation");
+        }finally{fixtureChat=null;}
+    }
+    async Task TestMiddle(){
+        var first=Active;var page=first.Core!;int count=m.Tabs.Count;
+        await page.ExecuteScriptAsync("document.body.insertAdjacentHTML('beforeend','<a id=\"middleTest\" style=\"position:fixed;left:1px;top:1px;z-index:2147483647;width:200px;height:80px\" href=\"/middle\"><span>Background tab</span></a>')");
+        await Task.Delay(200);
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await page.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=25,y=19,button="middle",clickCount=1,buttons=type=="mousePressed"?4:0}));
+        await Until(()=>m.Tabs.Count>count,4000);
+        await Until(()=>m.Tabs.Last().Core!=null&&!m.Tabs.Last().Busy);
+        var added=m.Tabs.Last();
+        Check(m.Tabs.Count==count+1&&Active==first&&first.View!.Visible&&!added.View!.Visible&&added.Url==FixtureUrl+"middle"&&added.Title=="Ayana web test","A real middle click opens exactly one loaded web tab in the background");
+        await ShowTabCard(added.Id,new Rectangle(100,0,180,40),false);
+        Check(tabCard.Picture!=null&&Active==first&&!added.View!.Visible,"Preview for a never-selected background tab preserves focus");
+        HideTabCard();Remove(added);
+        await page.ExecuteScriptAsync("document.getElementById('middleTest').remove()");
+        await ui.CoreWebView2.ExecuteScriptAsync("(()=>{const el=document.createElement('div');el.innerHTML=tile({url:'https://test.ayana.invalid/speed',title:'Test'},false);document.body.append(el);el.firstChild.dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true}));el.remove()})()");
+        await Until(()=>m.Tabs.Count==count+1&&!m.Tabs.Last().Busy&&m.Tabs.Last().Core!=null);
+        Check(Active==first&&m.Tabs.Last().Url==FixtureUrl+"speed","Middle button on a Speed Dial tile preserves selection");
+        Remove(m.Tabs.Last());
+    }
+    async Task TestTabCard(){
+        var shell=ui.CoreWebView2;
+        var first=Active;
+        await first.Core!.ExecuteScriptAsync("document.body.insertAdjacentHTML('beforeend','<div id=\"tabSample\" style=\"position:fixed;inset:0;background:#b44577\"></div>')");
+        await Task.Delay(350);
+        New(FixtureUrl+"preview");
+        await Until(()=>!Active.Busy&&Active.Core!=null&&Active.Title=="Ayana web test");
+        var second=Active;
+        await Task.Delay(400);
+        string target="document.querySelector('.tab[data-id=\""+first.Id+"\"]')";
+        await shell.ExecuteScriptAsync("hoverTab("+target+");endPreview()");
+        await Task.Delay(450);
+        Check(!tabCard.Visible,"A short hover never opens a preview");
+        await shell.ExecuteScriptAsync("hoverTab("+target+")");
+        await Until(()=>tabCard.Visible,4500);
+        await Task.Delay(1000);
+        Check(Active==second&&!first.View!.Visible&&tabCard.Picture!=null&&Math.Abs(tabCard.Picture.GetPixel(200,100).R-180)<10,"Hover shows real pixels of a background web tab without selecting it");
+        using(var pic=new Bitmap(tabCard.Width,tabCard.Height)){
+            tabCard.DrawToBitmap(pic,tabCard.ClientRectangle);
+            pic.Save(Path.Combine(AppContext.BaseDirectory,"tab-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+        }
+        await shell.ExecuteScriptAsync("endPreview();post('pref','1','vertical')");
+        await Until(()=>m.On("vertical")&&!tabCard.Visible);await Task.Delay(240);
+        await shell.ExecuteScriptAsync("hoverTab("+target+")");
+        await Until(()=>tabCard.Visible&&tabCard.Picture!=null);
+        Check(tabCard.Left>100&&Active==second,"Vertical preview placed beside the tab");
+        await shell.ExecuteScriptAsync("endPreview();post('pref','0','vertical');post('pref','0','tabPreview')");
+        await Until(()=>!m.On("vertical")&&!m.On("tabPreview",true));
+        await Task.Delay(250);
+        await shell.ExecuteScriptAsync("hoverTab("+target+")");await Task.Delay(480);
+        Check(!tabCard.Visible,"Disabling tab previews takes effect immediately");
+        await shell.ExecuteScriptAsync("endPreview();post('pref','1','tabPreview')");
+        await Until(()=>m.On("tabPreview",true));
+        SelectPage(first);Remove(second);
+        await first.Core.ExecuteScriptAsync("document.getElementById('tabSample')?.remove()");
+        await Task.Delay(250);
     }
     async Task CheckDownload(){
         var view=Active.Core!;
