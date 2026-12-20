@@ -1,0 +1,240 @@
+using System.Text.Json;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using Microsoft.Web.WebView2.Core;
+using QRCoder;
+namespace Ayana;
+
+internal sealed partial class Browser
+{
+    bool Confirm(string msg)=>MessageBox.Show(this,msg,"AyanaBrowser",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    internal static readonly Dictionary<string,string> Defaults=new(){
+        ["Ctrl+T"]="new",["Ctrl+W"]="close",["Ctrl+Shift+T"]="undo",["Ctrl+L"]="focus",
+        ["Ctrl+D"]="mark",["Ctrl+J"]="downloads",["Ctrl+H"]="history",["Ctrl+Shift+B"]="marks",
+        ["Ctrl+K"]="palette",["Ctrl+Shift+A"]="tabs",["Ctrl+Shift+N"]="guest",["Ctrl+R"]="reload",
+        ["F5"]="reload",["F11"]="full",["Alt+Left"]="back",["Alt+Right"]="forward",["Alt+Home"]="new",
+        ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="shot",["Ctrl+P"]="print"
+    };
+    void KeysDown(object? sender,KeyEventArgs e){
+        if(!IsLive)return;
+        var key=(e.Control?"Ctrl+":"")+(e.Alt?"Alt+":"")+(e.Shift?"Shift+":"")+e.KeyCode;
+        var cmd=m.Get("key."+key,Defaults.GetValueOrDefault(key,""));
+        if(cmd=="none"){e.Handled=true;e.SuppressKeyPress=true;return;}
+        if(key=="Escape"&&full&&Active.Core?.ContainsFullScreenElement!=true)cmd="full";
+        if(cmd.Length==0)return;
+        e.Handled=true;e.SuppressKeyPress=true;
+        BeginInvoke(async()=>{try{await Command(cmd,"");}catch(Exception x){Toast(x.Message,2);}});
+    }
+    async Task Action(JsonElement j){
+        string Get(string k)=>j.TryGetProperty(k,out var val)?val.ToString():"";
+        var cmd=Get("cmd");var v=Get("v");var k=Get("k");
+        if(cmd=="ready"){
+            ready=true;State(true);idle.Start();Wallpaper();
+            if(Program.Test){_=TestBrowser();return;}
+            if(m.On("warm"))_=Engine();
+            _=Updates(true);
+            if(pendingLinks.Count>0){while(pendingLinks.TryDequeue(out var address))External(address);}
+            else if(Active.Url!="")await LoadPage(Active);
+            else Send(new{kind="focus"});
+            if(m.On("preload")&&!m.On("low")&&!m.On("eco"))
+                foreach(var t in m.Tabs.Where(x=>x!=Active&&x.Space==m.Space&&x.Url!="").Take(2).ToList())await LoadPage(t,false);
+            return;
+        }
+        if(!IsLive)return;
+        switch(cmd){
+            case "layout":
+                int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
+                viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
+            case "note":m.Note=Short(v,100000);Dirty();return;
+            case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
+            case "pref":
+                m.Prefs[k]=v;
+                if(k=="gestures")gestures.Enabled=m.On(k);
+                if(k=="passwords"||k=="autofill")
+                    foreach(var t in m.Tabs.Where(x=>x.Core!=null)){
+                        t.Core!.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords");
+                        t.Core.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill");
+                    }
+                if(k=="lang"&&m.Spaces.Count==1&&m.Space==(En?"Личное":"Personal")){
+                    m.Space=m.Spaces[0]=T("Личное","Personal");foreach(var t in m.Tabs)t.Space=m.Space;
+                }
+                break;
+            case "quickAdd":
+                var link=Addresses.Resolve(v,"");
+                if(Addresses.Http(link)&&m.Quick.All(x=>x.Url!=link))m.Quick.Add(new(Short(k,36),link));break;
+            case "rename":
+                if(v.Trim().Length>0&&!guest){name=Short(v.Trim(),32);File.WriteAllText(Path.Combine(dir,"name"),name);}Profiles();break;
+            case "move":
+                var src=m.Tabs.Find(x=>x.Id==v);var dest=m.Tabs.Find(x=>x.Id==k);
+                if(src!=null&&dest!=null&&src!=dest){m.Tabs.Remove(src);m.Tabs.Insert(m.Tabs.IndexOf(dest),src);}break;
+            case "group":
+                if(m.Tabs.Find(x=>x.Id==k) is Page g)g.Group=Short(v,32);break;
+            case "fault":if(Program.Test)Program.Report("JS ERROR "+v);return;
+            case "ai":await Chat(v,k);return;
+            case "migrate":await Migrate(v,Get("marks")=="True",Get("history")=="True",Get("prefs")=="True");return;
+            default:await Command(cmd,v);return;
+        }
+        State(true);Dirty();
+    }
+    void Profiles()=>Send(new{kind="profiles",items=Program.Profiles().ToList()});
+    async Task Command(string cmd,string v){
+        var a=Active;var c=a.Core;
+        var t=m.Tabs.Find(p=>p.Id==v)??a;
+        switch(cmd){
+            case "min":WindowState=FormWindowState.Minimized;return;
+            case "max":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
+            case "exit":Close();return;
+            case "full":Full();return;
+            case "focus":ui.Focus();Send(new{kind="focus"});return;
+            case "new":New();return;
+            case "home":Navigate("");return;
+            case "go":case "open":
+                var url=Addresses.Resolve(v,m.Get("engine"));
+                if(cmd=="go"&&a.Busy&&url==a.Url)return;
+                if(cmd=="open")New(url);else Navigate(url);return;
+            case "back":if(c?.CanGoBack==true)c.GoBack();return;
+            case "forward":if(c?.CanGoForward==true)c.GoForward();return;
+            case "stop":c?.Stop();return;
+            case "retry":
+            case "reload":
+                if(cmd=="reload")t=a;
+                t.Error="";LayoutViews();State();
+                if(t.Core!=null)t.Core.Reload();else await LoadPage(t);
+                return;
+            case "editAddress":
+                if(t==Other)await Command("swap","");
+                ui.Focus();Send(new{kind="focus"});return;
+            case "select":SelectPage(t);return;
+            case "close":Remove(t);return;
+            case "undo":if(m.Closed.Count>0){var closed=m.Closed[0];m.Closed.RemoveAt(0);New(closed.Url);}break;
+            case "next":case "prev":
+                var pages=m.Tabs.Where(x=>x.Space==m.Space).ToList();
+                SelectPage(pages[(pages.IndexOf(a)+(cmd=="next"?1:-1)+pages.Count)%pages.Count]);return;
+            case "duplicate":New(t.Url);return;
+            case "mute":t.Muted=!t.Muted;if(t.Core!=null)t.Core.IsMuted=t.Muted;break;
+            case "pin":t.Pin=!t.Pin;break;
+            case "sleep":if(CanSleep(t))t.Drop();else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
+            case "hibernate":Hibernate(true);return;
+            case "split":
+                if(a!=t&&a.Url!=""&&t.Url!=""){split=t.Id;await LoadPage(t,false);}
+                else split="";
+                LayoutViews();break;
+            case "swap":
+                if(Other!=null){(m.Active,split)=(split,m.Active);LayoutViews();Active.View?.Focus();}break;
+            case "space":
+                var label=Short(v.Trim(),30);if(label=="")return;
+                if(!m.Spaces.Contains(label))m.Spaces.Add(label);
+                if(m.Tabs.Find(x=>x.Space==label) is Page page)SelectPage(page);else New("",label);return;
+            case "batch":
+                foreach(string u in m.Get("batch").Split('\n').Select(x=>x.Trim()).Where(Addresses.Http).Distinct().Take(10))
+                    if(!m.Tabs.Any(t=>t.Space==m.Space&&t.Url==u))New(u);
+                return;
+            case "moveSpace":
+                if(m.Spaces.Contains(v)){t.Space=v;SelectPage(t);}return;
+            case "removeSpace":
+                if(m.Spaces.Count>1&&m.Spaces.Contains(v)&&Confirm(T("Переместить вкладки в другое пространство и удалить это?","Move tabs to another space and delete this one?"))){
+                    m.Spaces.Remove(v);
+                    foreach(var p in m.Tabs.Where(x=>x.Space==v))p.Space=m.Spaces[0];m.Space=Active.Space;
+                }break;
+            case "mark":
+                if(!Addresses.Http(a.Url))return;
+                if(m.Marks.RemoveAll(x=>x.Url==a.Url)==0)m.Marks.Insert(0,new(a.Title,a.Url));
+                break;
+            case "delMark":m.Marks.RemoveAll(x=>x.Url==v);break;
+            case "delQuick":m.QuickArt.Remove(v);m.Quick.RemoveAll(x=>x.Url==v);break;
+            case "delHistory":m.History.RemoveAll(x=>x.Url==v);break;
+            case "clearHistory":
+                if(Confirm(T("Удалить журнал и список недавно закрытых вкладок?","Clear history and recently closed tabs?"))){
+                    m.History.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
+                }break;
+            case "clear":
+                if(Confirm(T("Закрыть страницы, удалить историю, кэш, разрешения и данные сайтов, включая авторизации?","Close pages and delete history, cache, permissions and site data including logins?")))await Clear(false);break;
+            case "clearPasswords":
+                if(!guest&&Confirm(T("Удалить все сохранённые пароли и данные автозаполнения этого профиля?","Delete all saved passwords and autofill data in this profile?"))){
+                    await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.PasswordAutosave|CoreWebView2BrowsingDataKinds.GeneralAutofill);
+                    File.Delete(VaultPath);
+                    Toast(T("Данные удалены","Data removed"));
+                }
+                return;
+            case "profiles":Profiles();return;
+            case "switch":if(Program.Profiles().Any(x=>x.Id==v))Program.Open(v);return;
+            case "guest":Program.Open("guest-"+Guid.NewGuid().ToString("N"),T("Гость","Guest"),true);return;
+            case "create":if(v.Trim()!="")Program.Open(Guid.NewGuid().ToString("N"),Short(v.Trim(),32));Profiles();return;
+            case "lock":
+                if(guest)return;
+                var gate=Path.Combine(dir,"gate");
+                if(File.Exists(gate)){if(Program.Verify(gate))File.Delete(gate);}
+                else if(Program.Password(T("Новый пароль · от 8 символов","New password · 8 characters minimum")) is string pw){
+                    if(pw.Length<8||pw!=Program.Password(T("Повторите пароль","Repeat password"))){Toast(T("Проверьте длину и совпадение паролей","Check password length and confirmation"),2);return;}
+                    var salt=RandomNumberGenerator.GetBytes(16);Program.Atomic(gate,[..salt,..Program.Derive(pw,salt)]);
+                }
+                Profiles();return;
+            case "backup":case "restoreBackup":case "export":case "html":await Files(cmd);break;
+            case "sources":Sources();return;
+            case "importPasswords":case "importCookies":await SensitiveImport(cmd=="importPasswords");return;
+            case "vault":Vault();return;
+            case "chooseDefault":DefaultBrowser.Choose();return;
+            case "later":snooze=true;State();return;
+            case "updates":await Updates(false);return;
+            case "downloadVersion":New(Versions.Download);return;
+            case "sponsor":await Sponsor();return;
+            case "cancelSponsor":sponsorRequest?.Cancel();return;
+            case "translate":await Translate();return;
+            case "proxySettings":Process.Start(new ProcessStartInfo("ms-settings:network-proxy"){UseShellExecute=true});return;
+            case "googleHelp":New("https://support.google.com/websearch/answer/86640?hl="+T("ru","en"));return;
+            case "altSearch":
+                var query=GoogleQuery(a.Url);
+                if(query!="")New("https://duckduckgo.com/?q="+Uri.EscapeDataString(query));
+                else New("https://duckduckgo.com/");
+                return;
+            case "extensions":case "install":case "toggleExt":case "delExt":await Extensions(cmd,v);return;
+            case "permissions":case "resetPerm":await Permissions(v);return;
+            case "jobs":case "pause":case "resume":case "cancel":case "reveal":Jobs(cmd,v);return;
+            case "tasks":await Tasks();return;
+            case "wall":case "wallReset":Wallpaper(cmd);return;
+            case "zoom":if(a.View!=null)a.View.ZoomFactor=v=="0"?1:Math.Clamp(a.Zoom+(v=="+"?0.1:-0.1),0.3,4);return;
+            case "qr":
+                if(Addresses.Http(a.Url))Send(new{kind="qr",data=Convert.ToBase64String(PngByteQRCodeHelper.GetQRCode(a.Url,QRCodeGenerator.ECCLevel.M,6))});return;
+            case "reader":
+                if(c!=null)Send(new{kind="reader",title=a.Title,text=await TextOf(c)});return;
+            case "print":c?.ShowPrintUI();return;
+            case "pdf":case "shot":
+                if(c==null)return;
+                using(var dialog=new SaveFileDialog{FileName="Ayana-"+DateTime.Now.ToString("yyyyMMdd-HHmmss"),Filter=cmd=="shot"?"PNG|*.png":"PDF|*.pdf"}){
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    if(cmd=="shot"){using var file=File.Create(dialog.FileName);await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);}
+                    else if(!await c.PrintToPdfAsync(dialog.FileName))throw new IOException("PDF");
+                    Toast(T("Сохранено","Saved"),1);
+                }return;
+            case "pip":
+                if(c!=null&&await c.ExecuteScriptAsync("(()=>{const v=document.querySelector('video');if(!v)return false;v.requestPictureInPicture().catch(()=>{});return true})()")!="true")Toast(T("Нет доступного видео","Video unavailable"),3);return;
+            case "dev":c?.OpenDevToolsWindow();return;
+            case "copy":if(v.Length>0){Clipboard.SetText(v);Toast(T("Скопировано","Copied"),1);}return;
+            case "paste":Send(new{kind="paste",text=Short(Clipboard.GetText(),5000)});return;
+            case "refresh":State(true);return;
+            default:ui.Focus();Panel(cmd);return;
+        }
+        State(true);Dirty();
+    }
+    async Task Clear(bool exiting){
+        foreach(var t in m.Tabs)t.Drop();
+        m.History.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
+        var p=await Profile();
+        await p.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite|CoreWebView2BrowsingDataKinds.DiskCache|CoreWebView2BrowsingDataKinds.BrowsingHistory|CoreWebView2BrowsingDataKinds.DownloadHistory|CoreWebView2BrowsingDataKinds.Settings);
+        if(!exiting)State(true);
+    }
+    void Wallpaper(string cmd=""){
+        string path=Path.Combine(dir,"wall");
+        if(cmd=="wall"){
+            using var dlg=new OpenFileDialog{Filter="PNG, JPG, GIF, WebP|*.png;*.jpg;*.jpeg;*.gif;*.webp"};
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+            if(new FileInfo(dlg.FileName).Length>12*1024*1024)throw new IOException("Max 12 MB");
+            var type=Path.GetExtension(dlg.FileName)[1..].ToLowerInvariant().Replace("jpg","jpeg");
+            if(type is not ("png" or "webp" or "gif" or "jpeg"))return;
+            File.WriteAllText(path,"data:image/"+type+";base64,"+Convert.ToBase64String(File.ReadAllBytes(dlg.FileName)));
+        }
+        if(cmd=="wallReset"&&File.Exists(path))File.Delete(path);
+        if(cmd!=""||File.Exists(path))Send(new{kind="wall",data=File.Exists(path)?File.ReadAllText(path):""});
+    }
+}
+

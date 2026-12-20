@@ -1,0 +1,26 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
+*.log
+*.pdb
+*.exe
+*.zip
+.env*
+Web/
+Shell/
+Profiles/
+*.bin
+*.db
+*.sqlite*
+*.csv
+Cookies*
+History*
+Bookmarks*
+Login Data*
+*.tmp
+*.key
+*.pfx
+*.pem

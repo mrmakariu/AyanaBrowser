@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
+    <Company>AyanaBrowser</Company>
+    <Product>AyanaBrowser</Product>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="installer/**;tests/**" />
+    <EmbeddedResource Include="ui/*" Exclude="ui/*.txt" LogicalName="Assets.%(Filename)%(Extension)" />
+    <Content Include="ui/*.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" TargetPath="Licenses/%(Filename)%(Extension)" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="QRCoder" Version="1.10.0"/>
+    <PackageReference Include="AngleSharp" Version="1.11.2"/>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.31"/>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
+  </ItemGroup>
+  <Target Name="UseWinFormsOnly" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)'=='Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

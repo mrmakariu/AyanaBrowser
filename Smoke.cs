@@ -1,0 +1,267 @@
+using System.Text;
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Data.Sqlite;
+namespace Ayana;
+
+internal sealed partial class Browser
+{
+    const string FixtureUrl="https://test.ayana.invalid/";
+    static void TestRoutes(CoreWebView2 core){
+        core.AddWebResourceRequestedFilter(FixtureUrl+"*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested+=(_,e)=>{
+            if(!e.Request.Uri.StartsWith(FixtureUrl))return;
+            var content=Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Ayana web test</title><article style='height:700px'>Local page "+new Uri(e.Request.Uri).AbsolutePath+"</article><script>localStorage.setItem('test','session');document.cookie='ayana=1;SameSite=Strict;Secure'</script>");
+            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
+        };
+    }
+    static void Check(bool ok,string label){
+        if(!ok)throw new Exception(label);
+        Program.Report("PASS "+label);
+    }
+    static async Task Until(Func<bool> cond,int ms=13000){
+        var sw=Stopwatch.StartNew();
+        while(!cond()&&sw.ElapsedMilliseconds<ms)await Task.Delay(60);
+        if(!cond())throw new TimeoutException();
+    }
+    int[] Pids(){
+        var ids=new HashSet<int>{Environment.ProcessId};
+        foreach(var env in new[]{uiEnv,engine})if(env?.IsCompletedSuccessfully==true)foreach(var p in env.Result.GetProcessInfos())ids.Add(p.ProcessId);
+        return ids.ToArray();
+    }
+    async Task Sample(string label){
+        await Task.Delay(850);
+        var ids=Pids();
+        var ps=ids.Select(i=>{try{return Process.GetProcessById(i);}catch{return null;}}).Where(p=>p!=null).ToArray();
+        double Cpu(){double secs=0;foreach(var p in ps)try{secs+=p!.TotalProcessorTime.TotalSeconds;}catch{}return secs;}
+        var before=Cpu();var sw=Stopwatch.StartNew();await Task.Delay(2000);
+        Program.Report($"MEASURE {label} | PIDs={ids.Length} | working set (sum, MiB)={ids.Sum(Memory)} | idle CPU % (2s, all logical cores)={(Cpu()-before)*100/sw.Elapsed.TotalSeconds/Environment.ProcessorCount:F2}");
+        foreach(var p in ps)p?.Dispose();
+    }
+    async Task TestOperaImport(){
+        var fixture=Directory.CreateDirectory(Path.Combine(dir,"Opera GX Stable","Default")).FullName;
+        var file=Path.Combine(fixture,"History");
+        File.WriteAllText(Path.Combine(fixture,"Bookmarks"),"""{"roots":{"bar":{"children":[{"url":"https://bookmark.test/","name":"GX"}]}}}""");
+        using var owner=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString());
+        owner.Open();
+        using var statement=owner.CreateCommand();
+        void Run(string sql){statement.CommandText=sql;statement.ExecuteNonQuery();}
+        Run("PRAGMA journal_mode=TRUNCATE; PRAGMA locking_mode=EXCLUSIVE; create table urls(title,url,last_visit_time); insert into urls values('Example','https://visited.test/',13300000000000000);");
+        bool locked=false;
+        try{
+            using var reader=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false,Mode=SqliteOpenMode.ReadOnly,DefaultTimeout=1}.ToString());
+            reader.Open();using var q=reader.CreateCommand();q.CommandText="select 1 from urls";q.ExecuteScalar();
+        }catch(SqliteException ex)when(ex.SqliteErrorCode==5){locked=true;}
+        Check(locked,"Reproduced SQLite error 5 on Opera GX fixture");
+        byte[] ReadFixture(){
+            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            var bytes=new byte[input.Length];input.ReadExactly(bytes);return bytes;
+        }
+        var before=ReadFixture();
+        sources=[new("Opera GX · Default",fixture,false)];
+        var shell=ui.CoreWebView2;
+        await shell.ExecuteScriptAsync("panel='sources';dialog.sources=['Opera GX · Default'];drawPanel();document.querySelector('#iHistory').checked=true;document.querySelector('[data-cmd=migrate]').click()");
+        await Until(()=>!migrating&&m.History.Count==1);
+        await Task.Delay(150);
+        Check(m.Marks.Single().Url=="https://bookmark.test/"&&m.History.Single().Url=="https://visited.test/","Wizard imports both bookmarks and history with an exclusive lock");
+        Check(await shell.ExecuteScriptAsync("document.querySelector('#progress').value===100 && document.querySelector('#migrationResult').textContent.includes('История')")== "true","Wizard shows separate results");
+        Check(before.SequenceEqual(ReadFixture()),"Source remains byte-identical");
+        await Migrate("0",true,true);
+        Check(m.Marks.Count==1&&m.History.Count==1,"Repeat import skips duplicates");
+        m.Marks.Clear();m.History.Clear();
+        Run("begin exclusive; insert into urls values('Draft','https://pending.test/',13300000000000001);");
+        await Migrate("0",true,true);
+        await Task.Delay(150);
+        Check(m.Marks.Count==1&&m.History.Count==0&&await shell.ExecuteScriptAsync("document.querySelector('#migrationResult').textContent.includes('Полностью закройте Opera GX')")=="true","Active transaction: no unsafe history, bookmarks retained and retry guidance shown");
+        Run("rollback;");
+        await Migrate("0",false,true);
+        Check(m.History.Single().Url=="https://visited.test/","History retry after rollback");
+        m.Marks.Clear();m.History.Clear();sources.Clear();
+        await shell.ExecuteScriptAsync("show()");
+        State(true);
+    }
+    async Task CheckFailures(){
+        var page=Active;
+        var c=ui.CoreWebView2;
+        page.StartNavigation(2);
+        page.StartNavigation(5);
+        Check(!page.CompleteNavigation(2,false,200,CoreWebView2WebErrorStatus.ConnectionAborted)&&page.Busy&&page.Error=="","Stale ConnectionAborted ignored while latest page loads");
+        page.Error="stale";
+        Check(page.CompleteNavigation(5,true,200,CoreWebView2WebErrorStatus.Unknown)&&!page.Busy&&page.Error=="","Successful navigation clears old errors");
+        Check(!page.CompleteNavigation(2,false,200,CoreWebView2WebErrorStatus.ConnectionAborted)&&page.Error=="","Late stale completion cannot cover loaded page");
+        page.StartNavigation(6);
+        page.CompleteNavigation(6,false,0,CoreWebView2WebErrorStatus.CertificateExpired);
+        Check(page.Error=="","Native certificate warning preserved");
+        page.StartNavigation(7);page.HasSiteDocument=true;
+        page.CompleteNavigation(7,false,404,CoreWebView2WebErrorStatus.Unknown);
+        Check(page.Error=="","Site-supplied HTTP error page preserved");
+        page.Url=FixtureUrl+"recover";
+        foreach(var (reason,art) in new[]{
+            (CoreWebView2WebErrorStatus.ConnectionAborted,"offline"),
+            (CoreWebView2WebErrorStatus.HostNameNotResolved,"searching"),
+            (CoreWebView2WebErrorStatus.Timeout,"waiting"),
+            (CoreWebView2WebErrorStatus.ErrorHttpInvalidServerResponse,"repair")}){
+            page.StartNavigation(9);
+            page.CompleteNavigation(9,false,0,reason);
+            State();await Task.Delay(420);
+            var displayed=await c.ExecuteScriptAsync("!!document.querySelector('#error:not([hidden]) .lost-sprite."+art+"') && document.querySelector('#error .lost-code').textContent==='"+reason+"'");
+            Check(displayed=="true","Error illustration: "+reason);
+            using var png=File.Create(Path.Combine(AppContext.BaseDirectory,"error-"+art+".png"));
+            await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+        }
+        var second=new Page{Url=FixtureUrl+"second",Space=m.Space,Error="Timeout"};
+        m.Tabs.Add(second);split=second.Id;State();await Task.Delay(350);
+        Check(await c.ExecuteScriptAsync("!!document.querySelector('#other-error:not([hidden]) .waiting') && document.querySelector('#error').clientWidth < document.querySelector('#stage').clientWidth*0.51")=="true","Independent split error views");
+        using(var png=File.Create(Path.Combine(AppContext.BaseDirectory,"error-split.png")))
+            await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+        split="";m.Tabs.Remove(second);m.Prefs["mascot"]="0";State(true);await Task.Delay(200);
+        Check(await c.ExecuteScriptAsync("!document.querySelector('#error .lost-sprite') && !!document.querySelector('#error button')")=="true","Mascot off leaves recovery controls");
+        m.Prefs.Remove("mascot");State(true);await Task.Delay(150);
+        await c.ExecuteScriptAsync("document.querySelector('#error [data-cmd=retry]').click()");
+        await Until(()=>page.Core!=null&&!page.Busy&&page.Title=="Ayana web test",20000);
+        Check(page.Error==""&&page.View!.Visible,"Retry button restores working page");
+        Navigate("");m.History.Clear();m.Visits=0;State(true);
+    }
+    async Task CheckYoutube(){
+        New("https://www.youtube.com/");
+        foreach(var action in new[]{"open","reload"}){
+            var page=Active;
+            ulong previous=page.NavigationId;
+            if(action=="reload")await Command("reload","");
+            await Until(()=>page.Core!=null&&page.NavigationId!=0&&(action=="open"||previous!=page.NavigationId)&&!page.Busy,60000);
+            await Task.Delay(1600);
+            await Until(()=>!page.Busy,30000);
+            var evidence=await page.Core!.ExecuteScriptAsync("({app:!!document.querySelector('ytd-app'),header:!!document.querySelector('ytd-masthead'),links:document.links.length,state:document.readyState})");
+            Program.Report($"YouTube {action} visible={page.View?.Visible} error={page.Error} {evidence}");
+            Check(page.View?.Visible==true&&page.Error==""&&evidence.Contains("\"app\":true")&&evidence.Contains("\"header\":true"),"YouTube "+action);
+        }
+    }
+    async Task TestBrowser(){
+        try{
+            Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
+            await Task.Delay(950);
+            var core=ui.CoreWebView2;
+            Program.Report(await core.ExecuteScriptAsync("JSON.stringify({size:[innerWidth,innerHeight],dpi:devicePixelRatio,rect:document.querySelector('#stage').getBoundingClientRect()})"));
+            using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"preview.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
+            Check(await core.ExecuteScriptAsync("document.querySelectorAll('.link').length===7 && document.querySelectorAll('.card').length>=2")=="true","Home widgets and shortcuts");
+            Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
+            await core.ExecuteScriptAsync("post('pref','en','lang')");
+            await Until(()=>En);
+            await Task.Delay(250);
+            Check(await core.ExecuteScriptAsync("document.documentElement.lang==='en' && document.querySelector('#quick').innerText.includes('Quick access')")=="true","English language");
+            await core.ExecuteScriptAsync("post('pref','ru','lang');post('pref','1','vertical')");
+            await Until(()=>!En&&m.On("vertical"));
+            await Task.Delay(300);
+            Check(await core.ExecuteScriptAsync("!!document.querySelector('#vertical .tab')")=="true","Vertical tab mode");
+            await core.ExecuteScriptAsync("post('pref','0','vertical')");
+            await Until(()=>!m.On("vertical"));
+            await Task.Delay(200);
+            await Sample("home");
+            await CheckFailures();
+            Check(Addresses.Resolve("example.org","")=="https://example.org/"&&Addresses.Resolve("два слова","").Contains("%20")&&!Addresses.Http("javascript:alert(1)")&&!Addresses.Http("file:///C:/"),"URL routing");
+            Check(Block("ads.doubleclick.net")&&!Block("notdoubleclick.net"),"filter boundaries");
+            var list=Transfer.Html("<a href='https://example.org/'>A &amp; B</a><a href='javascript:alert(1)'>X</a>");
+            Check(list.Count==1&&Transfer.Merge(list,Transfer.Html(Transfer.Export(list)))==0&&list[0].Title=="A & B","HTML roundtrip + duplicate protection");
+            var f=Path.Combine(dir,"Bookmarks");
+            File.WriteAllText(f,"""{"roots":{"bar":{"children":[{"url":"https://example.org","name":"Test"}]}}}""");
+            Check(Transfer.Chromium(f).Count==1,"Chromium import");
+            var database=Path.Combine(dir,"places.sqlite");
+            using(var db=new SqliteConnection("Data Source="+database+";Pooling=False")){
+                db.Open();using var q=db.CreateCommand();
+                q.CommandText="CREATE TABLE moz_places (id,title,url,last_visit_date); INSERT INTO moz_places VALUES(1,'Test','https://example.org/',1600000000000000); CREATE TABLE moz_bookmarks(fk,title,type); INSERT INTO moz_bookmarks VALUES(1,'Test',1); CREATE TABLE urls(title,url,last_visit_time); INSERT INTO urls VALUES('Test','https://example.org/',13300000000000000);";q.ExecuteNonQuery();
+            }
+            Check(Transfer.Sql(database,true,true).Count==1&&Transfer.Sql(database,true,false).Count==1&&Transfer.Sql(database,false,false).Count==1,"Firefox and Chromium SQLite fixtures");
+            await TestOperaImport();
+            var tab=m.Active;
+            await core.ExecuteScriptAsync("document.querySelector('[data-cmd=new]').click()");
+            await Until(()=>m.Active!=tab);
+            Check(m.Tabs.Count==2,"UI command: new tab");Remove(Active);
+            var extDir=Path.Combine(dir,"Extension");Directory.CreateDirectory(extDir);
+            File.WriteAllText(Path.Combine(extDir,"manifest.json"),"""{"manifest_version":3,"name":"Ayana Smoke","version":"1.0","content_scripts":[{"matches":["https://test.ayana.invalid/*"],"js":["ok.js"]}]}""");
+            File.WriteAllText(Path.Combine(extDir,"ok.js"),"document.documentElement.dataset.ayanaExtension='passed'");
+            var profile=await Profile();
+            var ext=await profile.AddBrowserExtensionAsync(extDir);
+            Check(ext.IsEnabled,"MV3 install");
+            var timing=Stopwatch.StartNew();
+            Navigate(FixtureUrl+"one");await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+            Program.Report("MEASURE local navigation (ms)="+timing.ElapsedMilliseconds);
+            await Task.Delay(350);
+            Check(await Active.Core!.ExecuteScriptAsync("document.documentElement.dataset.ayanaExtension")=="\"passed\"","MV3 content script");
+            Check(!Active.Core.Settings.IsWebMessageEnabled&&!Active.Core.Settings.AreHostObjectsAllowed,"Untrusted bridge disabled");
+            var oldWidth=Active.View!.Width;
+            await core.ExecuteScriptAsync("show('settings')");
+            await Until(()=>Active.View!.Width<oldWidth-100);
+            Check(Active.View!.Left==viewport.Left&&Active.View.Right==viewport.Right,"Settings drawer and site alignment");
+            await core.ExecuteScriptAsync("show()");
+            await Until(()=>Active.View!.Width==oldWidth);
+            Navigate(FixtureUrl+"back");
+            await Until(()=>!Active.Busy&&Active.Url.EndsWith("back")&&Active.Core.CanGoBack);
+            await Command("back","");
+            await Until(()=>!Active.Busy&&Active.Url.EndsWith("one"));
+            Check(Active.Core.CanGoForward,"History navigation");
+            var saved=Path.Combine(dir,"print.pdf");
+            Check(await Active.Core.PrintToPdfAsync(saved)&&File.ReadAllBytes(saved).Take(4).SequenceEqual("%PDF"u8.ToArray()),"Offline PDF print");
+            using(var capture=new MemoryStream()){
+                await Active.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,capture);
+                Check(capture.Length>100,"Page screenshot");
+            }
+            Check((await Active.Core.CookieManager.GetCookiesAsync(FixtureUrl)).Any(x=>x.Name=="ayana"),"Profile cookie");
+            var otherEnv=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Root,"Other","Web"),new CoreWebView2EnvironmentOptions{AreBrowserExtensionsEnabled=true});
+            var opts=otherEnv.CreateCoreWebView2ControllerOptions();
+            using(var second=new Microsoft.Web.WebView2.WinForms.WebView2{Visible=false}){
+                Controls.Add(second);await second.EnsureCoreWebView2Async(otherEnv,opts);
+                var cookies=await second.CoreWebView2.CookieManager.GetCookiesAsync(FixtureUrl);
+                var others=await second.CoreWebView2.Profile.GetBrowserExtensionsAsync();
+                Program.Report("Second profile cookies="+cookies.Count+" extensions="+string.Join(",",others.Select(x=>x.Name)));
+                Check(cookies.Count==0&&others.All(o=>o.Id!=ext.Id),"Second Ayana profile has no cookies or extensions from first");
+            }
+            string eid=ext.Id;
+            await ext.EnableAsync(false);await ext.RemoveAsync();
+            Check((await profile.GetBrowserExtensionsAsync()).All(o=>o.Id!=eid),"MV3 removal");
+            var privateOpts=otherEnv.CreateCoreWebView2ControllerOptions();privateOpts.IsInPrivateModeEnabled=true;
+            using(var incognito=new Microsoft.Web.WebView2.WinForms.WebView2{Visible=false}){
+                Controls.Add(incognito);await incognito.EnsureCoreWebView2Async(otherEnv,privateOpts);
+                Check(incognito.CoreWebView2.Profile.IsInPrivateModeEnabled,"Guest InPrivate controller");
+            }
+            await Command("mark","");m.Note="private note";Save();
+            Check(Model.Read(StateFile).Marks.Count==1&&Model.Read(StateFile).Note=="private note"&&!Encoding.UTF8.GetString(File.ReadAllBytes(StateFile)).Contains("private note"),"Protected session roundtrip");
+            for(int i=2;i<=5;i++){New(FixtureUrl+i);await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");}
+            await Command("split",tab);Check(Active.View!.Visible&&Other!.View!.Visible&&Other.View.Left>Active.View.Left,"Split rendering");await Command("split",m.Active);
+            await Sample("five local pages");
+            m.Tabs[0].Pin=true;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==3,"Pinned tab kept");
+            m.Tabs[0].Pin=false;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==4,"Unload background pages");
+            await Sample("one live + four unloaded");
+            SelectPage(m.Tabs[0]);await Until(()=>Active.Core!=null&&!Active.Busy);
+            Check(Active.Title=="Ayana web test","Restore unloaded page");
+            await TestChanges();
+            if(Environment.GetEnvironmentVariable("AYANA_TEST_CONNECTIONS")=="1")await TestConnections();
+            var path=Environment.GetEnvironmentVariable("AYANA_TEST_DARKREADER");
+            if(!string.IsNullOrEmpty(path)){
+                try{
+                    var dr=await (await Profile()).AddBrowserExtensionAsync(path);
+                    New(FixtureUrl+"dark");await Until(()=>Active.Core!=null&&!Active.Busy);
+                    for(int i=0;i<20;i++){
+                        await Task.Delay(400);
+                        if(await Active.Core!.ExecuteScriptAsync("document.documentElement.hasAttribute('data-darkreader-mode')")=="true")break;
+                    }
+                    var result=await Active.Core!.ExecuteScriptAsync("({mode:document.documentElement.getAttribute('data-darkreader-mode'),styles:document.querySelectorAll('style.darkreader').length})");
+                    Program.Report($"EXTERNAL Dark Reader enabled={dr.IsEnabled} DOM={result}");
+                    await dr.RemoveAsync();
+                }catch(Exception e){Program.Report("EXTERNAL Dark Reader error: "+e.Message);}
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_TEST_ONLINE")=="1"){
+                New("https://example.org/");await Until(()=>!Active.Busy,30000);
+                Program.Report("ONLINE "+Active.Url+" title="+Active.Title+" error="+Active.Error);
+                New("https://developer.mozilla.org/ru/");await Until(()=>!Active.Busy,40000);
+                Program.Report("ONLINE "+Active.Url+" title="+Active.Title+" error="+Active.Error);
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_TEST_YOUTUBE")=="1")await CheckYoutube();
+            await Clear(false);
+            Check(m.History.Count==0&&m.Tabs.Count==1,"Clear session");
+            Program.Report("DONE");
+        }catch(Exception ex){Program.Report("FAIL "+ex);Environment.ExitCode=1;}
+        finally{Close();}
+    }
+}
+
