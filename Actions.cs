@@ -29,9 +29,9 @@ internal sealed partial class Browser
         string Get(string k)=>j.TryGetProperty(k,out var val)?val.ToString():"";
         var cmd=Get("cmd");var v=Get("v");var k=Get("k");
         if(cmd=="ready"){
-            ready=true;State(true);idle.Start();Wallpaper();
+            ready=true;Wallpaper();State(true);idle.Start();
             if(Program.Test){_=TestBrowser();return;}
-            if(!guest)_=LoadExtensionButtons();
+            if(!guest&&ShouldLoadExtensions())_=LoadExtensionButtons();
             if(m.On("warm"))_=Engine();
             if(Program.UpdatedId is string updated){
                 Program.UpdatedId=null;
@@ -61,6 +61,7 @@ internal sealed partial class Browser
                 m.Prefs[k]=v;
                 if(k is "shield" or "hideAds")UpdateShield();
                 if(k=="gestures")gestures.Enabled=m.On(k);
+                if(k is "keep" or "sleep" or "eco" or "low" or "limit")Hibernate();
                 if(k=="passwords"||k=="autofill")
                     foreach(var t in m.Tabs.Where(x=>x.Core!=null)){
                         t.Core!.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords");
@@ -130,7 +131,7 @@ internal sealed partial class Browser
                 SelectPage(pages[(pages.IndexOf(a)+(cmd=="next"?1:-1)+pages.Count)%pages.Count]);return;
             case "duplicate":New(t.Url);return;
             case "mute":t.Muted=!t.Muted;if(t.Core!=null)t.Core.IsMuted=t.Muted;break;
-            case "pin":t.Pin=!t.Pin;break;
+            case "pin":t.Pin=!t.Pin;SetMemory(t,CanSleep(t));break;
             case "sleep":if(CanSleep(t))t.Drop();else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
             case "hibernate":Hibernate(true);return;
             case "split":
@@ -256,10 +257,14 @@ internal sealed partial class Browser
             if(new FileInfo(dlg.FileName).Length>12*1024*1024)throw new IOException("Max 12 MB");
             var type=Path.GetExtension(dlg.FileName)[1..].ToLowerInvariant().Replace("jpg","jpeg");
             if(type is not ("png" or "webp" or "gif" or "jpeg"))return;
-            File.WriteAllText(path,"data:image/"+type+";base64,"+Convert.ToBase64String(File.ReadAllBytes(dlg.FileName)));
+            var data="data:image/"+type+";base64,"+Convert.ToBase64String(File.ReadAllBytes(dlg.FileName));
+            Program.Atomic(path,System.Text.Encoding.ASCII.GetBytes(data));
+            m.Prefs["wallMode"]="custom";
         }
         if(cmd=="wallReset"&&File.Exists(path))File.Delete(path);
-        if(cmd!=""||File.Exists(path))Send(new{kind="wall",data=File.Exists(path)?File.ReadAllText(path):""});
+        if(cmd=="wallReset")m.Prefs["wallMode"]="auto";
+        wallPath=File.Exists(path)?"image/"+Guid.NewGuid().ToString("N"):"";
+        if(cmd!=""){State(true);Dirty();}
     }
 }
 

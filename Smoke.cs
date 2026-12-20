@@ -184,6 +184,7 @@ internal sealed partial class Browser
             using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"preview.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             Check(await core.ExecuteScriptAsync("document.querySelectorAll('.link').length===7 && document.querySelectorAll('.card').length>=2")=="true","Home widgets and shortcuts");
             Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
+            await CheckScenes();
             await TestSearchAndUpdates();
             await core.ExecuteScriptAsync("post('pref','en','lang')");
             await Until(()=>En);
@@ -243,6 +244,7 @@ internal sealed partial class Browser
             await TestRailAndPlayer();
             await CheckDownload();await CheckShield();
             await CheckButtons(ext.Id,true);
+            Check(ShouldLoadExtensions()&&m.HasExtensions==true,"Remember installed extensions for the next launch");
             Navigate(FixtureUrl+"back");
             await Until(()=>!Active.Busy&&Active.Url.EndsWith("back")&&Active.Core.CanGoBack);
             await Command("back","");
@@ -267,6 +269,8 @@ internal sealed partial class Browser
             string eid=ext.Id;
             await ext.EnableAsync(false);await ext.RemoveAsync();
             Check((await profile.GetBrowserExtensionsAsync()).All(o=>o.Id!=eid),"MV3 removal");
+            m.ExtensionFolders.Remove(eid);await Extensions("extensions","");
+            Check(!ShouldLoadExtensions(),"Last extension removed restores lightweight startup");
             var privateOpts=otherEnv.CreateCoreWebView2ControllerOptions();privateOpts.IsInPrivateModeEnabled=true;
             using(var incognito=new Microsoft.Web.WebView2.WinForms.WebView2{Visible=false}){
                 Controls.Add(incognito);await incognito.EnsureCoreWebView2Async(otherEnv,privateOpts);
@@ -276,6 +280,11 @@ internal sealed partial class Browser
             Check(Model.Read(StateFile).Marks.Count==1&&Model.Read(StateFile).Note=="private note"&&!Encoding.UTF8.GetString(File.ReadAllBytes(StateFile)).Contains("private note"),"Protected session roundtrip");
             for(int i=2;i<=5;i++){New(FixtureUrl+i);await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");}
             await Command("split",tab);Check(Active.View!.Visible&&Other!.View!.Visible&&Other.View.Left>Active.View.Left,"Split rendering");await Command("split",m.Active);
+            Check(m.Tabs.Where(t=>t!=Active).All(t=>t.LowMemory)&&!Active.LowMemory,"Inactive pages use low memory targets immediately");
+            transferTabs["sample"]=m.Tabs[0].Id;
+            Check(!CanSleep(m.Tabs[0]),"An active download protects the source page from automatic unload");
+            transferTabs.Remove("sample");
+            Check(await core.ExecuteScriptAsync("!sceneTimer")=="true","No home clock timer while browsing a website");
             await Sample("five local pages");
             m.Tabs[0].Pin=true;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==3,"Pinned tab kept");
             m.Tabs[0].Pin=false;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==4,"Unload background pages");

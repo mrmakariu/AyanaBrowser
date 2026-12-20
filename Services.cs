@@ -50,6 +50,7 @@ internal sealed partial class Browser
         await SendButtons((await profile.GetBrowserExtensionsAsync()).Where(IsUserExtension).ToArray());
     }
     readonly Dictionary<string,CoreWebView2DownloadOperation> jobs=[];
+    readonly Dictionary<string,string> transferTabs=[];
     DateTime lastUpdate;
     void Download(Page page,CoreWebView2 source,CoreWebView2DownloadStartingEventArgs e){
         var op=e.DownloadOperation;
@@ -65,8 +66,11 @@ internal sealed partial class Browser
             StoreUpdate(T("Для установки нажмите «Установить в Ayana».","Choose Install in Ayana to add this extension."));
         }
         string key=Guid.NewGuid().ToString("N");jobs[key]=op;
+        var tabId=page.Id;
+        if(op.State==CoreWebView2DownloadState.InProgress)transferTabs[key]=tabId;
         op.BytesReceivedChanged+=(_,_)=>{if((DateTime.UtcNow-lastUpdate).TotalMilliseconds>400)Jobs("jobs","");};
         op.StateChanged+=(_,_)=>{
+            if(op.State==CoreWebView2DownloadState.InProgress)transferTabs[key]=tabId;else transferTabs.Remove(key);
             if(op.State==CoreWebView2DownloadState.Interrupted&&op.InterruptReason!=CoreWebView2DownloadInterruptReason.UserCanceled)
                 Toast(T("Скачивание прервано. Откройте «Загрузки».","Download interrupted. See Downloads."),3);
             if(op.State==CoreWebView2DownloadState.Completed)Toast(T("Скачано · ","Downloaded · ")+Path.GetFileName(op.ResultFilePath),1);

@@ -131,6 +131,7 @@ internal record Link(string Title,string Url,string Date="");
 internal record Todo(string Text,bool Done);
 internal sealed class Model
 {
+    public bool? HasExtensions{get;set;}
     public Dictionary<string,string> ExtensionFolders{get;set;}=new();
     public Dictionary<string,string> Prefs{get;set;}=new();
     public List<Link> Marks{get;set;}=[];
@@ -166,8 +167,17 @@ internal sealed class Page
     [JsonIgnore] public readonly HashSet<CoreWebView2Frame> Frames=[];
     [JsonIgnore] public WebView2? View;
     [JsonIgnore] public DateTime Used=DateTime.UtcNow;
-    [JsonIgnore] public bool Busy,Playing;
-    [JsonIgnore] public string Icon="",Error="";
+    [JsonIgnore] public bool Busy,Playing,LowMemory;
+    [JsonIgnore] public string Error="";
+    string icon="";
+    [JsonIgnore] public string Icon{
+        get=>icon;
+        set{
+            if(icon==value)return;
+            icon=value;IconPath=icon==""?"":"image/"+Guid.NewGuid().ToString("N");
+        }
+    }
+    [JsonIgnore] public string IconPath{get;private set;}="";
     [JsonIgnore] public ulong NavigationId;
     [JsonIgnore] public int Blocked;
     [JsonIgnore] public bool HasSiteDocument,DownloadOnly;
@@ -228,7 +238,7 @@ internal sealed class Page
     public void Drop(){
         ResetDocument();
         Frames.Clear();attachment=DownloadOnly=false;navigationTargets.Clear();previousIcon="";
-        var v=View;View=null;v?.Dispose(); Busy=Playing=HasSiteDocument=false;NavigationId=0;Icon="";
+        var v=View;View=null;v?.Dispose(); Busy=Playing=LowMemory=HasSiteDocument=false;NavigationId=0;Icon="";
     }
 }
 internal static class Addresses

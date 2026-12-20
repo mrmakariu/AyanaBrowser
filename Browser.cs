@@ -31,7 +31,7 @@ internal sealed partial class Browser:Form
     bool IsLive=>ready&&!IsDisposed&&!Disposing;
     internal Browser(string key,string path,string label,bool priv){
         id=key;dir=path;name=label;guest=priv;
-        m=File.Exists(StateFile)?Model.Read(StateFile):new();
+        m=File.Exists(StateFile)?Model.Read(StateFile):new(){HasExtensions=false};
         if(!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
         if(!m.Tabs.Any(t=>t.Space==m.Space))m.Tabs.Add(new(){Space=m.Space});
         if(!m.Tabs.Any(t=>t.Id==m.Active&&t.Space==m.Space))m.Active=m.Tabs.First(t=>t.Space==m.Space).Id;
@@ -107,14 +107,14 @@ internal sealed partial class Browser:Form
             var uri=new Uri(e.Request.Uri);
             if(uri.Host!="ayana.invalid")return;
             string asset=uri.AbsolutePath.TrimStart('/');
+            if(asset.StartsWith("image/",StringComparison.Ordinal)){ServeImage(c,e,asset);return;}
             string mime=Path.GetExtension(asset) switch{
                 ".html"=>"text/html; charset=utf-8",".css"=>"text/css; charset=utf-8",
                 ".js"=>"text/javascript; charset=utf-8",".woff2"=>"font/woff2",
-                ".png"=>"image/png",".svg"=>"image/svg+xml",_=>"application/octet-stream"};
-            using var stream=typeof(Browser).Assembly.GetManifestResourceStream("Assets."+asset);
+                ".webp"=>"image/webp",".png"=>"image/png",".svg"=>"image/svg+xml",_=>"application/octet-stream"};
+            var stream=typeof(Browser).Assembly.GetManifestResourceStream("Assets."+asset);
             if(stream==null){e.Response=c.Environment.CreateWebResourceResponse(null,404,"Not Found","Content-Length: 0");return;}
-            var bytes=new MemoryStream((int)stream.Length);stream.CopyTo(bytes);bytes.Position=0;
-            e.Response=c.Environment.CreateWebResourceResponse(bytes,200,"OK","Content-Type: "+mime+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store");
+            e.Response=c.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: "+mime+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store");
         };
         c.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=Home;
         c.NewWindowRequested+=(_,e)=>e.Handled=true;
@@ -140,17 +140,37 @@ internal sealed partial class Browser:Form
     void Panel(string panel)=>Send(new{kind="panel",panel});
     void Dirty(){if(!guest && !write.Enabled)write.Start();}
     void Save(){if(!guest)try{m.Save(StateFile);}catch(Exception e){Program.Error(e);}}
+    bool stateQueued,statePending;
     void State(bool data=false){
         if(!IsLive||m.Tabs.Count==0)return;
         CheckEditorPage();
+        // Chromium sends title, history, source and loading notifications in bursts.
+        // Keep explicit model changes synchronous, merge transient events in one UI turn.
+        if(data){
+            statePending=false;
+            PublishState(true);
+            return;
+        }
+        statePending=true;
+        if(stateQueued)return;
+        stateQueued=true;
+        BeginInvoke(()=>{
+            stateQueued=false;
+            if(!statePending||!IsLive||closing||m.Tabs.Count==0)return;
+            statePending=false;
+            PublishState(false);
+        });
+    }
+    void PublishState(bool data){
         var a=Active;
-        Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
+        var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
+        if(Text!=caption)Text=caption;
         Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
-            tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,t.Icon,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Quick,m.QuickArt,m.Marks,m.Closed,history=m.History.Take(500)}:null});
+            tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Quick,quickArt=TilePaths(),wallPath,m.Marks,m.Closed,history=m.History.Take(500)}:null});
     }
     void Full(){
         if(!full){
@@ -190,6 +210,7 @@ internal sealed partial class Browser:Form
                 if(v.Bounds!=rect)v.Bounds=rect;
                 if(!v.Visible){v.BringToFront();v.Visible=true;}
             }else if(v.Visible)v.Visible=false;
+            SetMemory(t,t!=a&&t!=b&&CanSleep(t));
         }
     }
     Task<CoreWebView2Environment> Engine()=>engine??=CoreWebView2Environment.CreateAsync(null,Path.Combine(dir,"Web"),
@@ -207,11 +228,17 @@ internal sealed partial class Browser:Form
         }catch{v.Dispose();throw;}
     }
     WebView2? service;
+    Task<WebView2>? creatingService;
     async Task<CoreWebView2Profile> Profile(){
         var active=m.Tabs.FirstOrDefault(x=>x.Core!=null)?.Core;
         if(active!=null)return active.Profile;
-        service??=await CreateView();
-        return service.CoreWebView2.Profile;
+        if(service!=null)return service.CoreWebView2.Profile;
+        var pendingService=creatingService??=CreateView();
+        try{
+            var view=await pendingService;
+            if(creatingService==pendingService)service=view;
+            return view.CoreWebView2.Profile;
+        }finally{if(creatingService==pendingService)creatingService=null;}
     }
     readonly HashSet<Page> pending=[];
     async Task LoadPage(Page t,bool focus=true){
@@ -233,7 +260,7 @@ internal sealed partial class Browser:Form
             c.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill");
             c.IsMuted=t.Muted;
             c.IsMutedChanged+=(_,_)=>{if(t.View==v){t.Muted=c.IsMuted;Dirty();State();}};
-            c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;State();}};
+            c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;SetMemory(t,CanSleep(t));State();}};
             c.NavigationStarting+=(_,e)=>{
                 if(t.View!=v)return;
                 if(StoreIntent(t,c,e))return;
@@ -331,7 +358,7 @@ internal sealed partial class Browser:Form
         LayoutViews();State();Dirty();
         if(t.Url==""){ui.Focus();Send(new{kind="focus"});}
         else if(t.View==null)_=LoadPage(t);
-        else {if(t.Core!=null)t.Core.MemoryUsageTargetLevel=CoreWebView2MemoryUsageTargetLevel.Normal;t.View.Focus();}
+        else t.View.Focus();
     }
     void New(string url="",string? space=null){
         TabSound(true);
@@ -356,18 +383,39 @@ internal sealed partial class Browser:Form
         }
         State(true);Dirty();LayoutViews();
     }
-    bool CanSleep(Page t)=>t!=miniPage&&t!=Active&&t!=Other&&!t.Pin&&!t.Playing&&!t.Busy&&t.View!=null&&
-        !m.Get("keep").Split([',',' ','\n'],StringSplitOptions.RemoveEmptyEntries).Any(h=>Uri.TryCreate(t.Url,UriKind.Absolute,out var uri) && (uri.Host==h||uri.Host.EndsWith("."+h,StringComparison.OrdinalIgnoreCase)));
+    string keepText="";
+    string[] keepHosts=[];
+    bool CanSleep(Page t){
+        if(t.View==null||t.Id==m.Active||t.Id==split||t==miniPage||t.Pin||t.Playing||t.Busy||transferTabs.ContainsValue(t.Id))return false;
+        string sites=m.Get("keep");
+        if(sites=="")return true;
+        if(sites!=keepText){
+            keepText=sites;keepHosts=sites.Split([',',' ','\n','\r'],StringSplitOptions.RemoveEmptyEntries);
+        }
+        return !Uri.TryCreate(t.Url,UriKind.Absolute,out var uri)||
+            !keepHosts.Any(h=>uri.Host.Equals(h,StringComparison.OrdinalIgnoreCase)||uri.Host.EndsWith("."+h,StringComparison.OrdinalIgnoreCase));
+    }
+    static void SetMemory(Page page,bool low){
+        if(page.LowMemory==low||page.Core is not {} core)return;
+        try{
+            core.MemoryUsageTargetLevel=low?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;
+            page.LowMemory=low;
+        }catch(Exception e) when(e is COMException or InvalidOperationException or NotImplementedException){}
+    }
     void Hibernate(bool force=false){
         int minutes=m.On("eco")?2:m.Num("sleep",20);
         int limit=m.On("low")?3:m.Num("limit",12);
         int count=m.Tabs.Count(t=>t.View!=null);
-        foreach(var t in m.Tabs.Where(CanSleep).OrderBy(t=>t.Used)){
-            if(force||(limit>0&&count>limit)||(minutes>0&&(DateTime.UtcNow-t.Used).TotalMinutes>=minutes)){t.Drop();count--;}
-            else if(t.Core!=null)t.Core.MemoryUsageTargetLevel=CoreWebView2MemoryUsageTargetLevel.Low;
+        if(count==0)return;
+        bool changed=false;
+        var now=DateTime.UtcNow;
+        foreach(var t in m.Tabs.Where(t=>t.View!=null).OrderBy(t=>t.Used)){
+            if(!CanSleep(t)){SetMemory(t,false);continue;}
+            if(force||(limit>0&&count>limit)||(minutes>0&&(now-t.Used).TotalMinutes>=minutes)){
+                t.Drop();count--;changed=true;
+            }else SetMemory(t,true);
         }
-        if(Active.Core!=null)Active.Core.MemoryUsageTargetLevel=CoreWebView2MemoryUsageTargetLevel.Normal;
-        State();
+        if(changed)State();
     }
 }
 

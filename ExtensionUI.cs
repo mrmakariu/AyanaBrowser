@@ -52,8 +52,13 @@ internal sealed partial class Browser
         """;
     }
 
+    // Profiles created before this flag was introduced still get a discovery pass.
+    bool ShouldLoadExtensions()=>m.HasExtensions!=false||m.ExtensionFolders.Count>0||m.Get("sponsorId")!=""||
+        m.Prefs.Keys.Any(k=>k.StartsWith("storeFolder.",StringComparison.Ordinal));
     async Task LoadExtensionButtons(){
         await Task.Delay(250);
+        // Reuse the controller being restored on startup, if it is almost ready.
+        for(int i=0;i<24&&IsLive&&!closing&&pending.Count>0&&Active.Core==null;i++)await Task.Delay(50);
         if(!IsLive||closing)return;
         try{await Extensions("extensions","");}
         catch(Exception ex){if(IsLive&&!closing)Program.Error(ex);}
@@ -143,6 +148,8 @@ internal sealed partial class Browser
             else entries[i]=await Task.Run(()=>ReadEntry(entry,folder));
             if(extensionGeneration!=next||!IsLive||closing)return;
         }
+        if(!IsLive||closing||next!=extensionGeneration)return;
+        if(m.HasExtensions!=(entries.Length>0)){m.HasExtensions=entries.Length>0;Dirty();}
         extensionEntries=entries.ToDictionary(x=>x.Id);
         Send(new{kind="extensions",items=entries.OrderBy(x=>x.Name).Select(x=>new{x.Id,x.Name,x.IsEnabled,x.Pin,x.Icon,sitePanel=x.Id==CookieEditorId,hasPanel=x.Popup!="",hasOptions=x.Options!=""})});
     }

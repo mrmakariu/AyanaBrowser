@@ -66,6 +66,59 @@ internal sealed partial class Browser
         await Until(()=>extensionView==null);
         await Task.Delay(150);
     }
+    async Task CheckScenes(){
+        var shell=ui.CoreWebView2;
+        async Task<bool> Is(string expression)=>await shell.ExecuteScriptAsync(expression)=="true";
+        async Task Preview(string key){
+            await Task.Delay(350);
+            using var png=File.Create(Path.Combine(AppContext.BaseDirectory,key+"-preview.png"));
+            await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
+        }
+        Check(!ShouldLoadExtensions()&&engine==null,"Empty profile needs no background site engine at startup");
+        Check(await Is("[0,4,5,11,12,17,18,21,22,23].map(phase).join(',')==='night,night,morning,morning,day,day,evening,evening,night,night'"),"Local-time artwork boundaries including midnight");
+        foreach(var (hour,key) in new[]{(7,"morning"),(14,"day"),(19,"evening"),(23,"night")}){
+            await shell.ExecuteScriptAsync($"clock(new Date(2026,1,1,{hour},15));window.imageTest=new Image();imageTest.src=$('#hero').dataset.art");
+            await Preview(key);
+            Check(await Is($"imageTest.naturalWidth>1800&&$('#hero').dataset.art==='scene-{key}.webp'&&$('#time').innerText==='{hour:00}:15'"),"Decoded Ayana background "+key);
+        }
+        await shell.ExecuteScriptAsync("show('menu');clock(new Date(2026,1,1,7,30))");
+        await Preview("menu");
+        Check(await Is("$('#menuScene').dataset.art===$('#hero').dataset.art&&$('#menuScene').innerText.includes('07:30')"),"Main menu and home use the same local time");
+        await shell.ExecuteScriptAsync("$('#menuScene').click()");
+        await Preview("themes");
+        Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.wallTile img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=evening]').click()");
+        await Until(()=>m.Get("wallMode")=="evening");await Task.Delay(150);
+        Check(await Is("sceneSource(6)==='scene-evening.webp'&&sceneSource(23)==='scene-evening.webp'"),"Manual background stays fixed across hours");
+        await shell.ExecuteScriptAsync("show()");
+        m.Prefs.Remove("wallMode");
+        using var buffer=new MemoryStream();
+        using(var bitmap=Icon!.ToBitmap())bitmap.Save(buffer,System.Drawing.Imaging.ImageFormat.Png);
+        var encoded=Convert.ToBase64String(buffer.ToArray());
+        var path=Path.Combine(dir,"wall");
+        File.WriteAllText(path,"data:image/png;base64,"+encoded);
+        Wallpaper();
+        m.QuickArt[m.Quick[0].Url]=encoded;
+        Active.Icon="data:image/png;base64,"+encoded;
+        State(true);await Task.Delay(420);
+        Check(await Is("wallpaperMode()==='custom'&&$('#hero').dataset.art===D.wallPath&&D.wallPath.startsWith('image/')"),"Existing custom wallpaper is preserved");
+        Check(await Is("document.querySelector('#quick img').naturalWidth>0 && document.querySelector('.tab.active img').naturalWidth>0 && !JSON.stringify([S.tabs,D.quickArt]).includes('iVBOR')"),"Local tile and favicon resources replace inline image payloads");
+        await shell.ExecuteScriptAsync("post('pref','auto','wallMode')");
+        await Until(()=>m.Get("wallMode")=="auto");await Task.Delay(150);
+        Check(File.Exists(path)&&await Is("sceneSource(5)==='scene-morning.webp'&&sceneSource(22)==='scene-night.webp'"),"Switching to the schedule keeps the user wallpaper available");
+        Active.Icon="";m.QuickArt.Clear();Wallpaper("wallReset");m.Prefs.Remove("wallMode");
+        m.Prefs["decor"]="0";State(true);await Task.Delay(200);
+        Check(await Is("!$('#hero').dataset.art&&$('#banner').classList.contains('plain')"),"Artwork can be disabled");
+        m.Prefs.Remove("decor");State(true);await Task.Delay(200);
+        var extra=new Page{Space=m.Space};
+        m.Tabs.Add(extra);State();await Task.Delay(180);
+        await shell.ExecuteScriptAsync("window.testTab=$('.tab.active');window.testRenders=0;window.savedRender=render;render=function(){testRenders++;savedRender()}");
+        for(int i=1;i<=10;i++){extra.Title="Burst "+i;State();}
+        await Task.Delay(280);
+        Check(await Is("testRenders===1&&testTab===$('.tab.active')&&S.tabs.at(-1).title==='Burst 10'"),"State bursts merged and unchanged tab DOM reused");
+        await shell.ExecuteScriptAsync("render=savedRender;delete window.testTab;delete window.savedRender;delete window.imageTest");
+        m.Tabs.Remove(extra);State(true);await Task.Delay(200);
+    }
     async Task CheckDownload(){
         var view=Active.Core!;
         var original=Active.Url;
