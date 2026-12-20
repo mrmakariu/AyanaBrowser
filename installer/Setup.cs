@@ -23,7 +23,7 @@ internal class Setup:Form
         StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
         BackColor=Color.FromArgb(29,26,34);ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10);
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        var heading=new Label{Left=20,Top=15,Width=480,Height=39,Text=Product+"  0.2.0",Font=new Font("Segoe UI",18,FontStyle.Bold),ForeColor=Color.FromArgb(255,146,185)};
+        var heading=new Label{Left=20,Top=15,Width=480,Height=39,Text=Product+"  0.2.1",Font=new Font("Segoe UI",18,FontStyle.Bold),ForeColor=Color.FromArgb(255,146,185)};
         state.SetBounds(23,65,480,37);state.Text="Выберите пустую папку. Для работы нужен WebView2 Runtime.";
         path.SetBounds(24,111,420,32);
         path.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Product);
@@ -48,9 +48,16 @@ internal class Setup:Form
                     }
                 }
                 busy=false;
-                if(MessageBox.Show("Установка завершена. Запустить AyanaBrowser?",Product,MessageBoxButtons.YesNo)==DialogResult.Yes)
-                    Process.Start(Path.Combine(target,Product+".exe"));
-                Close();
+                path.Visible=browse.Visible=link.Visible=go.Visible=false;
+                heading.Text="AyanaBrowser готов";
+                state.Text="Установка завершена. Открыть браузер сейчас?";
+                var launch=new Button{Text="Открыть",FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(255,146,185),ForeColor=Color.FromArgb(33,22,32)};
+                var done=new Button{Text="Закрыть",FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(53,47,60),ForeColor=ForeColor};
+                launch.SetBounds(336,175,160,40);done.SetBounds(164,175,158,40);
+                launch.FlatAppearance.BorderSize=done.FlatAppearance.BorderSize=0;
+                launch.Click+=delegate{try{Process.Start(Path.Combine(target,Product+".exe"));Close();}catch(Exception error){state.Text=error.Message;}};
+                done.Click+=delegate{Close();};
+                Controls.AddRange(new Control[]{launch,done});AcceptButton=launch;CancelButton=done;done.Focus();
             }catch(Exception e){busy=false;go.Enabled=path.Enabled=browse.Enabled=link.Enabled=true;state.Text=e.Message;}
         };
         FormClosing+=delegate(object sender,FormClosingEventArgs e){e.Cancel=busy;};

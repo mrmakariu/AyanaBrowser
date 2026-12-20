@@ -143,7 +143,7 @@ internal sealed partial class Browser:Form
         if(!IsLive||m.Tabs.Count==0)return;
         var a=Active;
         Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
-        Send(new{kind="state",name,guest,chosen,updateStatus,newer,checking,sponsorStatus,installing=sponsorRequest!=null,store=IsSponsorPage(a.Url),a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,sponsorStatus,installing=sponsorRequest!=null,store=IsSponsorPage(a.Url),a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,t.Icon,t.Error}),
@@ -159,7 +159,7 @@ internal sealed partial class Browser:Form
     async void OnExit(object? sender,FormClosingEventArgs e){
         if(lockedClose)return;
         if(closing){e.Cancel=true;return;}
-        if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"))){e.Cancel=true;return;}
+        if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
         sponsorRequest?.Cancel();
         foreach(var page in m.Tabs)page.Translation?.Cancel();
@@ -284,6 +284,7 @@ internal sealed partial class Browser:Form
             };
             if(Program.Test)TestRoutes(c);
             SetupProtection(c);
+            WebDialogs(c);
             c.DownloadStarting+=Download;
             c.Navigate(t.Url);LayoutViews();
             if(focus && t==Active && v.Visible)v.Focus();

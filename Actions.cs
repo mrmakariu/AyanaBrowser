@@ -7,7 +7,6 @@ namespace Ayana;
 
 internal sealed partial class Browser
 {
-    bool Confirm(string msg)=>MessageBox.Show(this,msg,"AyanaBrowser",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     internal static readonly Dictionary<string,string> Defaults=new(){
         ["Ctrl+T"]="new",["Ctrl+W"]="close",["Ctrl+Shift+T"]="undo",["Ctrl+L"]="focus",
         ["Ctrl+D"]="mark",["Ctrl+J"]="downloads",["Ctrl+H"]="history",["Ctrl+Shift+B"]="marks",
@@ -132,7 +131,7 @@ internal sealed partial class Browser
             case "moveSpace":
                 if(m.Spaces.Contains(v)){t.Space=v;SelectPage(t);}return;
             case "removeSpace":
-                if(m.Spaces.Count>1&&m.Spaces.Contains(v)&&Confirm(T("Переместить вкладки в другое пространство и удалить это?","Move tabs to another space and delete this one?"))){
+                if(m.Spaces.Count>1&&m.Spaces.Contains(v)&&Confirm(T("Переместить вкладки в другое пространство и удалить это?","Move tabs to another space and delete this one?"),T("Удалить пространство?","Remove workspace?"),T("Удалить","Remove"))){
                     m.Spaces.Remove(v);
                     foreach(var p in m.Tabs.Where(x=>x.Space==v))p.Space=m.Spaces[0];m.Space=Active.Space;
                 }break;
@@ -144,15 +143,15 @@ internal sealed partial class Browser
             case "delQuick":m.QuickArt.Remove(v);m.Quick.RemoveAll(x=>x.Url==v);break;
             case "delHistory":m.History.RemoveAll(x=>x.Url==v);break;
             case "clearHistory":
-                if(Confirm(T("Удалить журнал и список недавно закрытых вкладок?","Clear history and recently closed tabs?"))){
+                if(Confirm(T("Удалить журнал и список недавно закрытых вкладок?","Clear history and recently closed tabs?"),T("Очистить историю?","Clear history?"),T("Очистить","Clear"))){
                     m.History.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
                 }break;
             case "clear":
-                if(Confirm(T("Закрыть страницы, удалить историю, кэш, разрешения и данные сайтов, включая авторизации?","Close pages and delete history, cache, permissions and site data including logins?")))await Clear(false);break;
+                if(Confirm(T("Закрыть страницы, удалить историю, кэш, разрешения и данные сайтов, включая авторизации?","Close pages and delete history, cache, permissions and site data including logins?"),T("Очистить данные?","Clear browsing data?"),T("Очистить","Clear")))await Clear(false);break;
             case "clearPasswords":
-                if(!guest&&Confirm(T("Удалить все сохранённые пароли и данные автозаполнения этого профиля?","Delete all saved passwords and autofill data in this profile?"))){
+                if(!guest&&Confirm(T("Удалить все сохранённые пароли и данные автозаполнения этого профиля?","Delete all saved passwords and autofill data in this profile?"),T("Удалить пароли?","Delete passwords?"),T("Удалить","Delete"))){
                     await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.PasswordAutosave|CoreWebView2BrowsingDataKinds.GeneralAutofill);
-                    File.Delete(VaultPath);
+                    File.Delete(VaultPath);State(true);
                     Toast(T("Данные удалены","Data removed"));
                 }
                 return;
@@ -163,16 +162,19 @@ internal sealed partial class Browser
             case "lock":
                 if(guest)return;
                 var gate=Path.Combine(dir,"gate");
-                if(File.Exists(gate)){if(Program.Verify(gate))File.Delete(gate);}
-                else if(Program.Password(T("Новый пароль · от 8 символов","New password · 8 characters minimum")) is string pw){
-                    if(pw.Length<8||pw!=Program.Password(T("Повторите пароль","Repeat password"))){Toast(T("Проверьте длину и совпадение паролей","Check password length and confirmation"),2);return;}
+                if(File.Exists(gate)){if(Program.Verify(gate,this,m))File.Delete(gate);}
+                else if(Program.Password(T("Новый пароль · от 8 символов","New password · 8 characters minimum"),this,m) is string pw){
+                    if(pw.Length<8||pw!=Program.Password(T("Повторите пароль","Repeat password"),this,m)){Toast(T("Проверьте длину и совпадение паролей","Check password length and confirmation"),2);return;}
                     var salt=RandomNumberGenerator.GetBytes(16);Program.Atomic(gate,[..salt,..Program.Derive(pw,salt)]);
                 }
                 Profiles();return;
             case "backup":case "restoreBackup":case "export":case "html":await Files(cmd);break;
             case "sources":Sources();return;
             case "importPasswords":case "importCookies":await SensitiveImport(cmd=="importPasswords");return;
-            case "vault":Vault();return;
+            case "vault":Vault(v=="current");return;
+            case "findExports":await FindExports(v);return;
+            case "chooseExport":await SensitiveImport(false,v);return;
+            case "openOpera":OpenOpera();return;
             case "chooseDefault":DefaultBrowser.Choose();return;
             case "later":snooze=true;State();return;
             case "updates":await Updates(false);return;
@@ -201,7 +203,7 @@ internal sealed partial class Browser
             case "pdf":case "shot":
                 if(c==null)return;
                 using(var dialog=new SaveFileDialog{FileName="Ayana-"+DateTime.Now.ToString("yyyyMMdd-HHmmss"),Filter=cmd=="shot"?"PNG|*.png":"PDF|*.pdf"}){
-                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    if(!ConfirmSave(dialog))return;
                     if(cmd=="shot"){using var file=File.Create(dialog.FileName);await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);}
                     else if(!await c.PrintToPdfAsync(dialog.FileName))throw new IOException("PDF");
                     Toast(T("Сохранено","Saved"),1);

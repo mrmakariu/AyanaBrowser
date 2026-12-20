@@ -32,7 +32,7 @@ internal static class Program
         var pipe="Ayana-"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Root)))+"-"+Process.GetCurrentProcess().SessionId;
         using var mutex = new Mutex(true,@"Local\"+pipe,out bool first);
         if(!first){
-            if(link!=""&&!DefaultBrowser.Forward(pipe,link))MessageBox.Show("AyanaBrowser · Не удалось передать ссылку. Повторите попытку.");
+            if(link!=""&&!DefaultBrowser.Forward(pipe,link))AyanaDialog.Info(null,"Не удалось передать ссылку","Повторите попытку.");
             foreach(var p in Process.GetProcessesByName("AyanaBrowser"))
                 if(p.Id!=Environment.ProcessId && p.MainWindowHandle!=IntPtr.Zero){
                     if(IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle,9);
@@ -60,7 +60,7 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr handle,int cmd);
     internal static void Error(Exception e){
         if(Test) Report("FAIL "+e);
-        else MessageBox.Show(e.Message,"\u0410yanaBrowser",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        else AyanaDialog.Info(Form.ActiveForm,"Ошибка AyanaBrowser",e.Message);
     }
     internal static void Report(string line){
         File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"selftest.log"),line+Environment.NewLine);
@@ -101,19 +101,18 @@ internal static class Program
         };
         b.Show();return true;
     }
-    internal static string? Password(string title){
-        using var f=new Form{Text=title,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,ClientSize=new Size(370,100),MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false};
-        var input=new TextBox{Left=15,Top=15,Width=340,UseSystemPasswordChar=true};
-        var ok=new Button{Text="OK",Left=255,Width=100,Top=53,Height=32,DialogResult=DialogResult.OK};
-        f.Controls.AddRange([input,ok]); f.AcceptButton=ok;
-        return f.ShowDialog()==DialogResult.OK?input.Text:null;
+    internal static string? Password(string title,Form? owner=null,Model? model=null){
+        owner??=Form.ActiveForm;
+        using var box=new AyanaDialog(owner,title,"","OK",model?.Get("lang")=="en"?"Cancel":"Отмена","",true,model:model);
+        return box.Run(owner)==DialogResult.OK?box.Value:null;
     }
-    internal static bool Verify(string path){
-        var pw=Password("Пароль профиля · Profile password");
+    internal static bool Verify(string path,Form? owner=null,Model? model=null){
+        var pw=Password("Пароль профиля · Profile password",owner,model);
+
         if(pw==null)return false;
         var data=File.ReadAllBytes(path);
         if(data.Length==48 && CryptographicOperations.FixedTimeEquals(data[16..],Derive(pw,data[..16])))return true;
-        MessageBox.Show("Неверный пароль · Incorrect password");return false;
+        AyanaDialog.Info(owner??Form.ActiveForm,"Неверный пароль","Incorrect password",model);return false;
     }
     internal static byte[] Derive(string pw,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(pw,salt,600000,HashAlgorithmName.SHA256,32);
     internal static void Atomic(string path,byte[] bytes){

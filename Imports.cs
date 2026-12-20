@@ -43,36 +43,74 @@ internal sealed partial class Browser
         return (added,skipped);
     }
     [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
-    void Vault(){
+    void Vault(bool current=false){
         if(guest)return;
         var rows=ReadVault();
-        using var form=new Form{Text=T("Импортированные пароли","Imported passwords")+" · "+name,StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(570,400),MinimizeBox=false,MaximizeBox=false};
-        var search=new TextBox{Dock=DockStyle.Top,PlaceholderText=T("Поиск по сайту или логину","Find site or login")};
-        var list=new ListBox{Dock=DockStyle.Fill};
-        var copy=new Button{Dock=DockStyle.Bottom,Height=44,Text=T("Скопировать пароль на 30 секунд","Copy password for 30 seconds")};
+        if(rows.Count==0){
+            AyanaDialog.Info(this,T("Пока нет аккаунтов","No accounts yet"),T("Выберите «Импорт и экспорт» и загрузите файл паролей CSV из Opera GX.","Open Import and export and choose a password CSV from Opera GX."),m);
+            Panel("sources");return;
+        }
+        var light=m.On("light");
+        var background=light?Color.FromArgb(255,251,254):Color.FromArgb(31,29,39);
+        var foreground=light?Color.FromArgb(42,31,47):Color.FromArgb(250,243,250);
+        var field=light?Color.FromArgb(242,236,244):Color.FromArgb(22,20,29);
+        var accent=light?Color.FromArgb(183,37,97):Color.FromArgb(255,146,185);
+        var title=T("Мои аккаунты","My accounts")+"  ·  "+name;
+        using var form=new Form{Text=title,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.None,
+            BackColor=background,ForeColor=foreground,ShowInTaskbar=false,Padding=new Padding(20),Font=new Font("Segoe UI",10),
+            ClientSize=new Size(650,458),AutoScaleMode=AutoScaleMode.Dpi,AutoScaleDimensions=new SizeF(96,96)};
+        var header=new Label{Dock=DockStyle.Top,Text=title,UseMnemonic=false,Font=new Font("Segoe UI",14,FontStyle.Bold),Height=48,ForeColor=accent};
+        var search=new TextBox{Dock=DockStyle.Top,PlaceholderText=T("Поиск по сайту или логину","Find site or login"),BackColor=field,ForeColor=foreground,BorderStyle=BorderStyle.FixedSingle};
+        var gap=new Panel{Dock=DockStyle.Top,Height=12};
+        var list=new ListBox{Dock=DockStyle.Fill,BackColor=field,ForeColor=foreground,BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true};
+        var actions=new FlowLayoutPanel{Dock=DockStyle.Bottom,Padding=new Padding(0,12,0,0),Height=68,FlowDirection=FlowDirection.LeftToRight,WrapContents=false};
+        Button ActionButton(string caption,bool primary=false){
+            var b=new Button{Text=caption,AutoSize=true,Height=38,Padding=new Padding(6,0,6,0),Cursor=Cursors.Hand,
+                FlatStyle=FlatStyle.Flat,BackColor=primary?accent:field,ForeColor=primary?background:foreground};
+            b.FlatAppearance.BorderSize=0;actions.Controls.Add(b);return b;
+        }
+        var copy=ActionButton(T("Скопировать пароль","Copy password"),true);
+        var login=ActionButton(T("Скопировать логин","Copy username"));
+        var open=ActionButton(T("Открыть сайт","Open website"));
+        var close=ActionButton(T("Закрыть","Close"));
+        var status=new Label{Dock=DockStyle.Bottom,Height=34,TextAlign=ContentAlignment.MiddleLeft,ForeColor=foreground};
         var data=new List<Login>();
+        void Selection(){
+            copy.Enabled=open.Enabled=list.SelectedIndex>=0;
+            login.Enabled=copy.Enabled&&data[list.SelectedIndex].User.Length>0;
+        }
         void Filter(){
-            list.Items.Clear();
+            list.BeginUpdate();list.Items.Clear();
             data=rows.Where(x=>(x.Site+" "+x.User).Contains(search.Text,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x.Site).ToList();
             foreach(var x in data)list.Items.Add(x.Site+"    ·    "+x.User);
-            copy.Enabled=false;
+            list.EndUpdate();
+            if(data.Count==1)list.SelectedIndex=0;
+            status.Text=T($"Найдено {data.Count} из {rows.Count}. Выберите аккаунт.",$"Found {data.Count} of {rows.Count}. Select an account.");
+            Selection();
+        }
+        if(current&&Addresses.Http(Active.Url)){
+            string site=new Uri(Active.Url).GetLeftPart(UriPartial.Authority);
+            if(rows.Any(x=>x.Site==site))search.Text=site;
         }
         Filter();
         search.TextChanged+=(_,_)=>Filter();
-        list.SelectedIndexChanged+=(_,_)=>copy.Enabled=list.SelectedIndex>=0;
-        copy.Click+=(_,_)=>{
+        list.SelectedIndexChanged+=(_,_)=>Selection();
+        void CopyField(bool password){
             if(list.SelectedIndex<0)return;
             try{
-                Clipboard.SetText(data[list.SelectedIndex].Secret);
+                var row=data[list.SelectedIndex];
+                Clipboard.SetText(password?row.Secret:row.User);
                 var number=GetClipboardSequenceNumber();
                 var timer=new System.Windows.Forms.Timer{Interval=30000};
                 timer.Tick+=(_,_)=>{timer.Dispose();try{if(GetClipboardSequenceNumber()==number)Clipboard.Clear();}catch(ExternalException){}};
-                timer.Start();form.Close();Toast(T("Пароль скопирован","Password copied"));
-            }catch(ExternalException){MessageBox.Show(form,T("Буфер обмена занят.","Clipboard is busy."));}
-        };
-        form.Controls.AddRange([list,copy,search]);form.ShowDialog(this);
+                timer.Start();form.Close();Toast(T("Скопировано на 30 секунд","Copied for 30 seconds"));
+            }catch(ExternalException){AyanaDialog.Info(form,"AyanaBrowser",T("Буфер обмена занят.","Clipboard is busy."),m);}
+        }
+        login.Click+=(_,_)=>CopyField(false);copy.Click+=(_,_)=>CopyField(true);
+        open.Click+=(_,_)=>{if(list.SelectedIndex>=0){var site=data[list.SelectedIndex].Site;form.Close();New(site);}};
+        close.Click+=(_,_)=>form.Close();close.DialogResult=DialogResult.Cancel;form.CancelButton=close;
+        form.Controls.AddRange([list,gap,search,header,status,actions]);form.Shown+=(_,_)=>search.Focus();form.ShowDialog(this);
     }
-
     async Task<(int added,int skipped)> ImportCookies(string path){
         using var json=JsonDocument.Parse(await File.ReadAllTextAsync(path));
         var cookies=json.RootElement;
@@ -116,21 +154,5 @@ internal sealed partial class Browser
             }catch(Exception e) when(e is ArgumentException or COMException or InvalidOperationException){}
         }
         return (added,skipped);
-    }
-    async Task SensitiveImport(bool passwords){
-        if(guest||migrating)return;
-        using var picker=new OpenFileDialog{Title=passwords?T("Выберите экспорт паролей","Select exported passwords"):T("Выберите экспорт cookies","Select exported cookies"),Filter=passwords?"CSV|*.csv":"JSON|*.json"};
-        if(picker.ShowDialog(this)!=DialogResult.OK)return;
-        if(!passwords&&!Confirm(T("Импортировать cookies из выбранного файла? Совпадающие cookies будут заменены. Используйте только свой экспорт.","Import cookies from this file? Matching cookies will be replaced. Use only your own export.")))return;
-        migrating=true;
-        try{
-            if(new FileInfo(picker.FileName).Length>32_000_000)throw new InvalidDataException();
-            var (added,skipped)=passwords?ImportLogins(picker.FileName):await ImportCookies(picker.FileName);
-            string text=(passwords?T("Пароли","Passwords"):"Cookies")+T($" · добавлено {added}, пропущено {skipped}.",$" · imported {added}, skipped {skipped}.");
-            Send(new{kind="fileResult",text});Toast(text);
-        }catch(Exception){
-            string text=T("Проверьте формат и размер файла (до 32 МБ).","Check the format and size of the file (32 MB max).");
-            Send(new{kind="fileResult",text});Toast(text,3);
-        }finally{migrating=false;}
     }
 }

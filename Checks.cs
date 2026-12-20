@@ -72,6 +72,78 @@ internal sealed partial class Browser
         Check(await Task.Run(()=>DefaultBrowser.Forward(pipe,FixtureUrl+"external")),"Forward to same-user Windows named pipe");
         await Until(()=>Active!=previous&&Active.Url==FixtureUrl+"external"&&!Active.Busy&&Active.Core!=null,15000);
         Check(Active.Title=="Ayana web test","External HTTP(S) link opens in running window");
+        await TestDialogsAndExports();
+    }
+    async Task TestDialogsAndExports(){
+        using(var form=new AyanaDialog(this,"Очистить историю?","Удалить журнал и список недавно закрытых вкладок?","Очистить","Отмена",model:m)){
+            bool safe=false;
+            form.Shown+=(_,_)=>form.BeginInvoke(()=>{
+                safe=form.AcceptButton==form.CancelButton;
+                using var bitmap=new Bitmap(form.Width,form.Height);
+                form.DrawToBitmap(bitmap,form.ClientRectangle);
+                bitmap.Save(Path.Combine(AppContext.BaseDirectory,"dialog-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+                form.CancelButton!.PerformClick();
+            });
+            Check(form.Run(this)==DialogResult.Cancel&&safe,"Styled confirmation defaults to cancellation");
+        }
+        using(var form=new AyanaDialog(this,"Пароль профиля","","OK","Отмена","",true,model:m))
+            Check(form.Masked,"Profile prompt masks secrets");
+        using(var form=new AyanaDialog(this,"Запрос разрешения","Сайт запрашивает доступ к камере.","Разрешить","Запретить",
+            rememberText:"Запомнить выбор для этого сайта",site:"https://camera.example",model:m)){
+            Check(!form.Remember,"Site permission is not remembered by default");
+            form.Shown+=(_,_)=>form.BeginInvoke(()=>{
+                using var bm=new Bitmap(form.Width,form.Height);form.DrawToBitmap(bm,form.ClientRectangle);
+                bm.Save(Path.Combine(AppContext.BaseDirectory,"permission-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+                form.CancelButton!.PerformClick();
+            });
+            Check(form.Run(this)==DialogResult.Cancel&&!form.Remember,"Dismissed site request retains no permission");
+        }
+        var sample=Directory.CreateDirectory(Path.Combine(dir,"ExportSamples")).FullName;
+        var path=Path.Combine(sample,"Пароли Opera GX (1).csv");
+        File.WriteAllText(path,"url,username,password\r\nhttps://file.example/,sample,synthetic\r\n");
+        File.WriteAllText(Path.Combine(sample,"Opera GX Passwords.csv"),"csv");
+        File.WriteAllText(Path.Combine(sample,"cookies-2026.json"),"[]");
+        File.WriteAllText(Path.Combine(sample,"work.csv"),"ignored");
+        File.WriteAllText(Path.Combine(sample,"passwords.csv.exe"),"ignored");
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(sample,"nested")).FullName,"Passwords.csv"),"ignored");
+        var found=ExportFinder.Find([sample,sample]);
+        Check(found.Count==3&&found.Count(x=>x.Passwords)==2,"Names in two languages, cookies, no unrelated files, no recursion");
+        var old=found.First(x=>x.Path==path);
+        Check(ExportFinder.Unchanged(old),"Pending export identity matches");
+        File.AppendAllText(path,"\r\n");
+        Check(!ExportFinder.Unchanged(old),"A changed export requires a new selection");
+        var shell=ui.CoreWebView2;
+        await shell.ExecuteScriptAsync("dialog.sources=['Opera GX · Default'];panel='sources';document.querySelector('#drawer').hidden=false;drawPanel(true);scanExports()");
+        await Until(()=>candidates.Count==3,10000);
+        await Task.Delay(350);
+        Check(await shell.ExecuteScriptAsync("document.querySelectorAll('#exports .match').length===3 && !document.querySelector('#exports').innerText.includes('synthetic')")=="true","Automatic export search displays metadata only");
+        using(var png=File.Create(Path.Combine(AppContext.BaseDirectory,"finder-preview.png")))await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
+        int answered=0;
+        using var driver=new System.Windows.Forms.Timer{Interval=100};
+        driver.Tick+=(_,_)=>{
+            var box=OwnedForms.OfType<AyanaDialog>().FirstOrDefault(d=>d.Visible);
+            if(box==null)return;
+            var button=box.Controls.OfType<Button>().FirstOrDefault(b=>b.DialogResult==DialogResult.OK);
+            if(button==null)return;
+            answered++;button.PerformClick();
+        };
+        driver.Start();
+        await SensitiveImport(false,candidates.First(x=>x.Path==path).Id);
+        Check(ReadVault().Any(x=>x.Site=="https://file.example")&&answered==1,"Selected export is confirmed and added to the test vault");
+        await shell.ExecuteScriptAsync("show()");
+        var site=Active.Core!;
+        var dialogResult=await site.ExecuteScriptAsync("confirm('Fixture decision')").WaitAsync(TimeSpan.FromSeconds(10));
+        var inputResult=await site.ExecuteScriptAsync("prompt('Fixture input','example')").WaitAsync(TimeSpan.FromSeconds(10));
+        await site.ExecuteScriptAsync("alert('Fixture notice')").WaitAsync(TimeSpan.FromSeconds(10));
+        driver.Stop();
+        Check(dialogResult=="true"&&inputResult=="\"example\""&&answered==4,"Website confirm, prompt and alert return via native Ayana dialogs");
+        New();
+        await Task.Delay(250);
+        await shell.ExecuteScriptAsync("document.querySelector('#toast').hidden=true;dialog.sources=['Opera GX · Default'];panel='sources';document.querySelector('#drawer').hidden=false;exportsInfo={folders:['Downloads','Desktop','Documents'],items:[],opera:true};drawPanel(true);layout()");
+        await Task.Delay(450);
+        using(var png=File.Create(Path.Combine(AppContext.BaseDirectory,"import-preview.png")))await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
+        Check(await shell.ExecuteScriptAsync("!!document.querySelector('.operaSteps [data-cmd=openOpera]')")=="true","Instructions when no CSV is available");
+        await shell.ExecuteScriptAsync("show()");
     }
     async Task TestConnections(){
         var version=await Versions.Check();

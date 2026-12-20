@@ -131,7 +131,7 @@ internal sealed partial class Browser
     List<Source> sources=[];
     bool migrating;
     void Sources(){
-        sources=Transfer.Detect();Send(new{kind="sources",items=sources.Select(x=>x.Name)});
+        sources=Transfer.Detect().OrderByDescending(x=>x.Name=="Opera GX · Default").ThenByDescending(x=>x.Name.StartsWith("Opera GX")).ToList();Send(new{kind="sources",items=sources.Select(x=>x.Name)});
     }
     async Task Migrate(string index,bool marks,bool history,bool prefs=false){
         if(migrating||(!marks&&!history&&!prefs)||!int.TryParse(index,out int i)||i<0||i>=sources.Count)return;
@@ -203,13 +203,13 @@ internal sealed partial class Browser
         bool backup=cmd=="backup"||cmd=="restoreBackup";
         using FileDialog dlg=(cmd=="html"||cmd=="restoreBackup")?new OpenFileDialog():new SaveFileDialog{FileName=backup?"Ayana.ayana":"Ayana.html"};
         dlg.Filter=backup?"AyanaBrowser|*.ayana":"HTML|*.html;*.htm";
-        if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+        if(!ConfirmSave(dlg))return;
         string path=dlg.FileName;
         switch(cmd){
             case "backup":m.Save(path);break;
             case "restoreBackup":
                 var data=Model.Read(path);
-                if(!Confirm(T("Заменить вкладки и данные оболочки копией?","Replace tabs and application data with backup?")))return;
+                if(!Confirm(T("Заменить вкладки и данные оболочки копией?","Replace tabs and application data with backup?"),T("Восстановить копию?","Restore backup?"),T("Восстановить","Restore")))return;
                 foreach(var t in m.Tabs)t.Drop();
                 m.Marks=data.Marks;m.History=data.History;m.Closed=data.Closed;m.Note=data.Note;m.Todos=data.Todos;m.Quick=data.Quick;m.QuickArt=data.QuickArt;
                 m.Spaces=data.Spaces;m.Prefs=data.Prefs;m.Space=data.Space;m.Tabs=data.Tabs;m.Active=data.Active;

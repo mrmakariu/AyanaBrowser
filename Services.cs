@@ -20,18 +20,7 @@ internal sealed partial class Browser
                 m.Blocked++;Dirty();
             }
         };
-        c.PermissionRequested+=(_,e)=>{
-            var d=e.GetDeferral();
-            BeginInvoke(()=>{
-                try{
-                    string origin=Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri)?uri.GetLeftPart(UriPartial.Authority):"";
-                    var result=Addresses.Http(origin)&&Active.Core==c&&FocusedOrActive()?
-                        MessageBox.Show(this,origin+"\n\n"+T("Запрошено разрешение","Requested permission")+" · "+e.PermissionKind+"\n"+T("Запомнить выбор для этого сайта? Да — разрешить, Нет — запретить, Отмена — отказ один раз.","Remember this choice? Yes allows, No denies, Cancel denies once."),"AyanaBrowser",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3):DialogResult.Cancel;
-                    e.SavesInProfile=!guest&&result!=DialogResult.Cancel;
-                    e.State=result==DialogResult.Yes?CoreWebView2PermissionState.Allow:CoreWebView2PermissionState.Deny;
-                }finally{d.Complete();}
-            });
-        };
+        c.PermissionRequested+=(_,e)=>RequestPermission(c,e);
     }
     bool FocusedOrActive()=>Form.ActiveForm==this;
     async Task Permissions(string value){
@@ -53,13 +42,13 @@ internal sealed partial class Browser
             var ext=json.RootElement;
             if(ext.GetProperty("manifest_version").GetInt32()!=3)throw new NotSupportedException("Manifest V3 only");
             var list=string.Join("\n",new[]{"permissions","host_permissions","content_scripts","optional_permissions","optional_host_permissions"}.Where(k=>ext.TryGetProperty(k,out _)).Select(k=>k+": "+ext.GetProperty(k)));
-            if(!Confirm($"{ext.GetProperty("name")}\n{dlg.SelectedPath}\n{Short(list,1200)}\n\n"+T("Загрузить расширение? Оно может читать и менять данные сайтов. Доверяйте только проверенным файлам.","Load extension? It can read or change site data. Use trusted sources only.")))return;
+            if(!Confirm($"{ext.GetProperty("name")}\n{dlg.SelectedPath}\n{Short(list,1200)}\n\n"+T("Загрузить расширение? Оно может читать и менять данные сайтов. Доверяйте только проверенным файлам.","Load extension? It can read or change site data. Use trusted sources only."),T("Установить расширение?","Install extension?"),T("Установить","Install")))return;
             await profile.AddBrowserExtensionAsync(dlg.SelectedPath).WaitAsync(TimeSpan.FromSeconds(25));
         }
         bool IsUserExtension(CoreWebView2BrowserExtension x)=>x.Name!="Microsoft Clipboard Extension"&&x.Name!="Microsoft Edge PDF Viewer";
         var item=(await profile.GetBrowserExtensionsAsync()).FirstOrDefault(x=>x.Id==v&&IsUserExtension(x));
         if(item!=null&&cmd=="toggleExt")await item.EnableAsync(!item.IsEnabled);
-        if(item!=null&&cmd=="delExt"&&Confirm(T("Удалить расширение?","Remove extension?"))){
+        if(item!=null&&cmd=="delExt"&&Confirm(T("Удалить расширение?","Remove extension?"),item.Name,T("Удалить","Remove"))){
             await item.RemoveAsync();
             if(item.Id==m.Get("sponsorId")){m.Prefs.Remove("sponsorId");sponsorStatus="";Dirty();State(true);}
         }

@@ -42,7 +42,7 @@ internal sealed partial class Browser
         if(guest||sponsorRequest!=null)return;
         if(!Program.Test&&!Confirm(T(
             "Установить SponsorBlock 6.1.7 из официального выпуска ajayyy/SponsorBlock на GitHub?\nРасширение может изменять страницы YouTube, обращаться к sponsor.ajay.app, запускать скрипты и хранить данные.",
-            "Install SponsorBlock 6.1.7 from the official ajayyy/SponsorBlock GitHub release?\nIt can modify YouTube pages, access sponsor.ajay.app, run scripts and store data.")))return;
+            "Install SponsorBlock 6.1.7 from the official ajayyy/SponsorBlock GitHub release?\nIt can modify YouTube pages, access sponsor.ajay.app, run scripts and store data."),"SponsorBlock",T("Установить","Install")))return;
         using var token=new CancellationTokenSource(TimeSpan.FromSeconds(70));
         sponsorRequest=token;sponsorStatus=T("Проверяю установку…","Checking installation…");State();
         try{

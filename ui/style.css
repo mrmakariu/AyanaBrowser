@@ -151,4 +151,25 @@ body.full #top,body.full #toolbar,body.full #rail,body.full #vertical{display:no
 #releaseCard p,.sponsorBox p{overflow-wrap:anywhere;line-height:1.6}
 #fileResult{color:var(--a)}
 body.full #notice{display:none}
+.importBox{margin:18px 0 8px;padding:15px 13px 10px;border-radius:17px;border:1px solid var(--line);background:var(--tile)}
+.importBox>.line:first-child{gap:9px;font-size:14px}
+.importBox>.line:first-child>svg,.match>svg{color:var(--a);flex-shrink:0}
+#body .importBox p{margin:8px 0;font-size:12px}
+#body .importBox #fileResult{color:var(--a);font-weight:700}
+.importBox #fileResult:empty{display:none}
+.operaSteps{background:var(--field);padding:13px;border-radius:12px;font-size:12px;line-height:1.55}
+.operaSteps ol{margin:8px 0;padding-left:17px;color:var(--muted)}
+.operaSteps li+li{margin-top:5px}
+.operaSteps li::marker{font-weight:bold;color:var(--a)}
+.operaSteps button{width:100%;margin-bottom:0}
+.where,.match small{display:block;color:var(--muted);font-size:11px;line-height:1.55}
+.where{margin:10px 0}
+.fileButtons button{flex:1;font-size:12px;padding:10px 5px}
+.match{width:100%;padding:11px 9px;margin:6px 0;gap:10px;background:var(--field);text-align:left;white-space:normal;overflow-wrap:anywhere}
+.match b{display:block;font-size:12px;line-height:1.45;margin-bottom:3px}
+.fileType{font-size:10px;font-weight:800;color:var(--a);padding:6px;background:var(--tint);border-radius:8px}
+.importBox details{font-size:12px;line-height:1.6;border-top:1px solid var(--line);padding:10px 4px 2px}
+.importBox summary{cursor:pointer;color:var(--muted)}
+.importBox summary:hover{color:var(--a)}
+
 

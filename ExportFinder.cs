@@ -1,0 +1,165 @@
+using Microsoft.Win32;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Ayana;
+
+// Discovery only looks at file names and metadata. Opening a file requires an explicit selection.
+internal sealed record ExportCandidate(string Id,string Path,bool Passwords,long Bytes,DateTime Modified);
+internal static class ExportFinder
+{
+    internal static bool LocalFolder(string? path){
+        if(string.IsNullOrWhiteSpace(path)||!Path.IsPathFullyQualified(path)||!Path.IsPathRooted(path)||
+           path.StartsWith('\\')||path.StartsWith('/')||path.Length<=3||!char.IsAsciiLetter(path[0])||path[1]!=':')return false;
+        try{
+            var full=Path.GetFullPath(path);
+            if(Path.TrimEndingDirectorySeparator(full).Length<=3)return false;
+            var drive=new DriveInfo(Path.GetPathRoot(full)!);
+            if(drive.DriveType!=DriveType.Fixed)return false;
+            var folder=new DirectoryInfo(full);
+            for(var parent=folder;parent!=null;parent=parent.Parent)
+                if(!parent.Exists||(parent.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+            return true;
+        }catch{return false;}
+    }
+    internal static string Downloads(){
+        try{
+            using var k=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+            if(k?.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") is string downloads&&LocalFolder(downloads))return downloads;
+        }catch{}
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
+    }
+    internal static List<string> Folders(Source? source){
+        var paths=new List<string>();
+        void Add(string? path){
+            if(path!=null&&LocalFolder(path)){
+                var clean=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                if(!paths.Contains(clean,StringComparer.OrdinalIgnoreCase))paths.Add(clean);
+            }
+        }
+        Add(Downloads());
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        if(source is {Firefox:false}){
+            try{
+                var prefs=new FileInfo(Path.Combine(source.Path,"Preferences"));
+                if(prefs.Exists&&prefs.Length<16_000_000){
+                    using var data=JsonDocument.Parse(File.ReadAllText(prefs.FullName),new(){MaxDepth=256});
+                    foreach(var key in new[]{"download","savefile"})
+                        if(data.RootElement.TryGetProperty(key,out var group)&&group.TryGetProperty("default_directory",out var path))
+                            Add(path.GetString());
+                }
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
+        }
+        return paths;
+    }
+    internal static List<ExportCandidate> Find(IEnumerable<string> folders){
+        var found=new List<ExportCandidate>();
+        foreach(var folder in folders.Distinct(StringComparer.OrdinalIgnoreCase)){
+            if(!LocalFolder(folder))continue;
+            try{
+                var options=new EnumerationOptions{IgnoreInaccessible=true,RecurseSubdirectories=false,
+                    AttributesToSkip=FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.System|FileAttributes.Hidden|FileAttributes.Offline};
+                foreach(var f in new DirectoryInfo(folder).EnumerateFiles("*",options)){
+                    var name=f.Name.ToLowerInvariant();
+                    if(f.Length<=0||f.Length>32_000_000||name.Any(c=>char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format))continue;
+                    bool passwords=f.Extension.Equals(".csv",StringComparison.OrdinalIgnoreCase)&&
+                        new[]{"password","парол","logins","логины","opera gx","opera_gx","opera-gx"}.Any(name.Contains);
+                    bool cookies=f.Extension.Equals(".json",StringComparison.OrdinalIgnoreCase)&&
+                        new[]{"cookie","куки"}.Any(name.Contains);
+                    if(passwords||cookies)found.Add(new(Guid.NewGuid().ToString("N"),f.FullName,passwords,f.Length,f.LastWriteTimeUtc));
+                }
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        }
+        return found.OrderByDescending(x=>x.Modified).Take(40).ToList();
+    }
+    internal static bool Unchanged(ExportCandidate item){
+        try{
+            var f=new FileInfo(item.Path);
+            return LocalFolder(f.DirectoryName)&&f.Exists&&(f.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))==0&&
+                   f.Length==item.Bytes&&f.LastWriteTimeUtc==item.Modified;
+        }catch{return false;}
+    }
+    internal static string? OperaExe(){
+        foreach(var (location,folder) in new[]{
+            (Environment.SpecialFolder.LocalApplicationData,@"Programs\Opera GX"),
+            (Environment.SpecialFolder.ProgramFiles,"Opera GX"),
+            (Environment.SpecialFolder.ProgramFilesX86,"Opera GX")}){
+            var root=Environment.GetFolderPath(location);
+            if(root.Length==0)continue;
+            var exe=Path.Combine(root,folder,"opera.exe");
+            if(File.Exists(exe))return exe;
+        }
+        return null;
+    }
+}
+
+internal sealed partial class Browser
+{
+    List<ExportCandidate> candidates=[];
+    int searchSerial;
+    internal static string DisplayPath(string path)=>Path.GetFileName(path)+"  ·  "+Path.GetFileName(Path.GetDirectoryName(path));
+    async Task FindExports(string index){
+        if(guest)return;
+        int serial=++searchSerial;
+        var source=int.TryParse(index,out int i)&&i>=0&&i<sources.Count?sources[i]:sources.FirstOrDefault(x=>x.Name.StartsWith("Opera GX"));
+        var folders=Program.Test?new List<string>{Path.Combine(dir,"ExportSamples")}:await Task.Run(()=>ExportFinder.Folders(source));
+        var entries=await Task.Run(()=>ExportFinder.Find(folders));
+        if(serial!=searchSerial||!IsLive||closing)return;
+        for(int n=0;n<entries.Count;n++){
+            var hit=entries[n];
+            var prior=candidates.FirstOrDefault(x=>x.Path==hit.Path&&x.Bytes==hit.Bytes&&x.Modified==hit.Modified);
+            if(prior!=null)entries[n]=prior;
+        }
+        candidates=entries;
+        Send(new{kind="exports",opera=ExportFinder.OperaExe()!=null,hasVault=File.Exists(VaultPath),
+            folders=folders.Select(f=>Path.GetFileName(f)),items=entries.Select(x=>new{x.Id,x.Passwords,
+            label=DisplayPath(x.Path),date=x.Modified.ToLocalTime().ToString("dd.MM.yyyy HH:mm")})});
+    }
+    void OpenOpera(){
+        if(guest||Program.Test||ExportFinder.OperaExe() is not string path)return;
+        Process.Start(new ProcessStartInfo(path){UseShellExecute=false,ArgumentList={"opera://password-manager/settings"}});
+    }
+    void ImportStatus(string text,bool failure=false){
+        Send(new{kind="fileResult",text,failure,hasVault=File.Exists(VaultPath)});
+        Toast(text,failure?3:1);
+    }
+    async Task SensitiveImport(bool passwords,string? selected=null){
+        if(guest||migrating)return;
+        ExportCandidate? item=null;
+        if(selected!=null){
+            item=candidates.SingleOrDefault(x=>x.Id==selected);
+            if(item==null){ImportStatus(T("Повторите поиск файлов.","Refresh the file list."),true);return;}
+            passwords=item.Passwords;
+        }
+        string path;
+        if(item==null){
+            using var picker=new OpenFileDialog{Title=passwords?T("Выберите экспорт паролей","Select exported passwords"):T("Выберите экспорт cookies","Select exported cookies"),
+                Filter=passwords?"CSV|*.csv":"JSON|*.json",InitialDirectory=ExportFinder.Downloads(),RestoreDirectory=true,
+                AddToRecent=false};
+            if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            path=picker.FileName;
+        }else path=item.Path;
+        string details=passwords?T("Логины и пароли сохранятся в хранилище этого профиля. Вы сможете выбрать нужный аккаунт и скопировать пароль. Дубликаты пропускаются.",
+            "Logins and passwords will be saved in this profile’s vault. Select an account to copy its password. Duplicates are skipped."):
+            T("Используйте только свой экспорт. Совпадающие cookies будут заменены. Некоторые сайты могут попросить войти заново.",
+            "Only use your own export. Matching cookies will be replaced. Some sites may require a new sign-in.");
+        if(!Confirm(path+"\n\n"+details,passwords?T("Импортировать аккаунты?","Import accounts?"):T("Импортировать cookies?","Import cookies?"),T("Импортировать","Import")))return;
+        if(item!=null&&!ExportFinder.Unchanged(item)){
+            ImportStatus(T("Файл перемещён или изменился. Обновите список и выберите его заново.","File changed or moved. Refresh the list and choose it again."),true);
+            return;
+        }
+        migrating=true;
+        try{
+            if(new FileInfo(path).Length is <=0 or >32_000_000)throw new InvalidDataException();
+            var (added,skipped)=passwords?ImportLogins(path):await ImportCookies(path);
+            string text=(passwords?T("Аккаунты","Accounts"):"Cookies")+T($" · добавлено {added}, пропущено {skipped}.",$" · imported {added}, skipped {skipped}.");
+            if(passwords&&added>0)text+=T(" Откройте «Мои аккаунты» для входа на сайт."," Open My accounts to sign in.");
+            else if(!passwords&&added>0)text+=T(" Обновите вкладки сайтов."," Reload site tabs.");
+            ImportStatus(text);
+        }catch(Exception){
+            ImportStatus(passwords?T("Нужен CSV до 32 МБ с колонками url, username, password. Проверьте доступ к файлу.","Choose an accessible CSV up to 32 MB with url, username, password columns."):
+                T("Нужен доступный JSON до 32 МБ с массивом cookies.","Choose an accessible JSON cookie array up to 32 MB."),true);
+        }finally{migrating=false;}
+    }
+}
