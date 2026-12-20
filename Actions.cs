@@ -31,6 +31,12 @@ internal sealed partial class Browser
             ready=true;State(true);idle.Start();Wallpaper();
             if(Program.Test){_=TestBrowser();return;}
             if(m.On("warm"))_=Engine();
+            if(Program.UpdatedId is string updated){
+                Program.UpdatedId=null;
+                Toast(Program.UpdateFailed?T("Не удалось установить обновление. Восстановлена предыдущая версия.","Update failed. Previous version restored."):
+                    T("AyanaBrowser обновлён до ","AyanaBrowser updated to ")+Versions.Current);
+                _=Task.Run(async()=>{await Task.Delay(3500);Updater.Clean(updated);});
+            }
             _=Updates(true);
             if(pendingLinks.Count>0){while(pendingLinks.TryDequeue(out var address))External(address);}
             else if(Active.Url!="")await LoadPage(Active);
@@ -69,6 +75,7 @@ internal sealed partial class Browser
             case "group":
                 if(m.Tabs.Find(x=>x.Id==k) is Page g)g.Group=Short(v,32);break;
             case "fault":if(Program.Test)Program.Report("JS ERROR "+v);return;
+            case "suggest":await Suggest(v,k);return;
             case "ai":await Chat(v,k);return;
             case "migrate":await Migrate(v,Get("marks")=="True",Get("history")=="True",Get("prefs")=="True",Get("logins"),Get("sessions"));return;
             default:await Command(cmd,v);return;
@@ -170,15 +177,18 @@ internal sealed partial class Browser
                 Profiles();return;
             case "backup":case "restoreBackup":case "export":case "html":await Files(cmd);break;
             case "sources":wizardVisible=true;Sources();return;
-            case "leaveWizard":wizardVisible=false;CancelHandoff();searchSerial++;candidates.Clear();return;
+            case "leaveWizard":wizardVisible=false;CancelHandoff();searchSerial++;chosenExports=null;candidates.Clear();return;
             case "cancelHandoff":CancelHandoff();return;
             case "importPasswords":case "importCookies":await SensitiveImport(cmd=="importPasswords");return;
             case "vault":Vault(v=="current");return;
+            case "exportFolder":await ChooseExports(v);return;
             case "findExports":await FindExports(v);return;
             case "chooseDefault":DefaultBrowser.Choose();return;
             case "later":snooze=true;State();return;
             case "updates":await Updates(false);return;
-            case "downloadVersion":New(Versions.Download);return;
+            case "cancelUpdate":updateStop?.Cancel();return;
+            case "cancelSuggest":suggestStop?.Cancel();return;
+            case "searchText":if(!string.IsNullOrWhiteSpace(v))Navigate(Addresses.Search(v,m.Get("engine")));return;
             case "sponsor":await Sponsor();return;
             case "cancelSponsor":sponsorRequest?.Cancel();return;
             case "translate":await Translate();return;

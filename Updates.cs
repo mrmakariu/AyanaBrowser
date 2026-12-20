@@ -1,67 +1,71 @@
 using System.Diagnostics;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 namespace Ayana;
 
-internal static class Versions
+internal sealed record ReleaseInfo(string Version,long Size,string Sha256,string Signature)
 {
-    internal const string Repo="https://github.com/mrmakariu/AyanaBrowser";
-    internal const string Download=Repo+"/tree/downloads";
-    internal static readonly Version Current=new(typeof(Program).Assembly.GetName().Version!.ToString(3));
-    internal static Version? Latest(IEnumerable<string> names)=>names.Where(x=>x.StartsWith('v')&&x.Count(c=>c=='.')==2)
-        .Select(x=>Version.TryParse(x.AsSpan(1),out var v)?v:null).Max();
-    internal static async Task<Version?> Check(){
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(24));
-        var git=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Git\cmd\git.exe");
-        if(File.Exists(git)){
-            var args=new ProcessStartInfo(git){
-                UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory,
-                RedirectStandardOutput=true,RedirectStandardError=true,
-                ArgumentList={"ls-remote","--tags","--refs",Repo+".git","refs/tags/v*"}
-            };
-            args.Environment["GIT_TERMINAL_PROMPT"]="0";
-            args.Environment["GCM_INTERACTIVE"]="Never";
-            args.Environment["GIT_ASKPASS"]="";
-            using var proc=Process.Start(args)!;
-            try{
-                var refs=proc.StandardOutput.ReadToEndAsync(limit.Token);
-                var errors=proc.StandardError.ReadToEndAsync(limit.Token);
-                await proc.WaitForExitAsync(limit.Token);
-                await errors;
-                var text=await refs;
-                if(proc.ExitCode==0)return Latest(text.Split('\n').Select(x=>x.Split('/').Last().Trim()));
-            }finally{if(!proc.HasExited)proc.Kill(true);}
-        }
-        // Public repositories also work on machines without Git.
-        using var http=new HttpClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("AyanaBrowser/"+Current);
-        using var json=JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/mrmakariu/AyanaBrowser/tags?per_page=100",limit.Token));
-        return Latest(json.RootElement.EnumerateArray().Select(x=>x.GetProperty("name").GetString()??""));
+    internal Version Number=>System.Version.Parse(Version);
+    internal void Validate(string publicKey){
+        if(!System.Version.TryParse(Version,out var v)||v.Build<0||v.Revision!=-1||Version!=v.ToString(3)||
+            Size<=0||Size>250_000_000||Sha256?.Length!=64||!Sha256.All(Uri.IsHexDigit)||Signature?.Length!=88)
+            throw new InvalidDataException("Manifest format");
+        using var verifier=ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey),out _);
+        byte[] message=Encoding.ASCII.GetBytes(FormattableString.Invariant($"AyanaBrowser/win-x64/v1|{Version}|{Size}|{Sha256}"));
+        if(!verifier.VerifyData(message,Convert.FromBase64String(Signature),HashAlgorithmName.SHA256))throw new InvalidDataException("Untrusted update");
+    }
+    internal void VerifyFile(string path){
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(file.Length!=Size||Convert.ToHexString(SHA256.HashData(file))!=Sha256)throw new InvalidDataException("Package mismatch");
     }
 }
-internal sealed partial class Browser
+
+internal static class Versions
 {
-    bool checking;
-    string updateStatus="";
-    bool newer;
-    async Task Updates(bool auto){
-        if(checking||auto&&(guest||!m.On("updates",true)||Program.Test||
-            long.TryParse(m.Get("checked"),out var stamp)&&Math.Abs((double)DateTime.UtcNow.Ticks-stamp)<TimeSpan.TicksPerDay))return;
-        checking=true;
-        updateStatus=T("Проверяю GitHub…","Checking GitHub…");State();
-        try{
-            var latest=await Versions.Check();
-            newer=latest!=null&&latest>Versions.Current;
-            updateStatus=latest==null?T("На GitHub ещё нет версий.","No versions on GitHub yet."):
-                newer?T("Доступна версия ","Update available ")+latest:T("Установлена актуальная версия ","Up to date · ")+Versions.Current;
-        }catch{
-            updateStatus=T("Нет доступа к версиям. Для закрытого репозитория войдите в Git для Windows с доступом к AyanaBrowser.","Cannot check versions. For private repositories, sign into Git for Windows with repository access.");
-        }finally{
-            checking=false;
-            if(IsLive){
-                m.Prefs["checked"]=DateTime.UtcNow.Ticks.ToString();Dirty();State();
-                if(!auto||newer)Toast(updateStatus);
+    internal const string PublicKey="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtIYaJsGx2JmRFUh9rVbD4UP3dYhna53HQx+5R6RJD6nfBmA66jIlhl823cb7yxfZRuXUPQpoqWHOl3AFJNM2OQ==";
+    const string Feed="https://raw.githubusercontent.com/mrmakariu/AyanaBrowser/downloads/";
+    static readonly HttpClient http=new(new HttpClientHandler{UseCookies=false,AllowAutoRedirect=false}){
+        Timeout=TimeSpan.FromMinutes(4),MaxResponseContentBufferSize=16384
+    };
+    internal static readonly Version Current=new(typeof(Program).Assembly.GetName().Version!.ToString(3));
+    internal static ReleaseInfo Parse(string data){
+        var info=JsonSerializer.Deserialize<ReleaseInfo>(data,Program.Json)??throw new InvalidDataException();
+        info.Validate(PublicKey);return info;
+    }
+    internal static async Task<ReleaseInfo> Get(CancellationToken cancel){
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(18));
+        var data=await http.GetStringAsync(Feed+"update.json?check="+DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,timeout.Token);
+        return Parse(data);
+    }
+    internal static async Task<Version> Check()=>(await Get(CancellationToken.None)).Number;
+    internal static async Task Download(ReleaseInfo info,string stage,IProgress<int> progress,CancellationToken cancel){
+        info.Validate(PublicKey);
+        if(info.Number<=Current)throw new InvalidDataException("Old version");
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromMinutes(6));
+        var token=timeout.Token;
+        using var result=await http.GetAsync(Feed+"AyanaBrowser.exe?v="+info.Version,HttpCompletionOption.ResponseHeadersRead,token);
+        result.EnsureSuccessStatusCode();
+        if(result.Content.Headers.ContentLength is long length&&length!=info.Size)throw new InvalidDataException("Size mismatch");
+        using var input=await result.Content.ReadAsStreamAsync(token);
+        var path=Path.Combine(stage,"payload.new");
+        await using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true)){
+            long total=0;int last=-1,read;
+            var buffer=new byte[131072];
+            while((read=await input.ReadAsync(buffer,token))!=0){
+                total+=read;
+                if(total>info.Size)throw new InvalidDataException("Size limit");
+                await output.WriteAsync(buffer.AsMemory(0,read),token);
+                int percent=(int)(total*100/info.Size);
+                if(last!=percent){last=percent;progress.Report(percent);}
             }
+            if(total!=info.Size)throw new InvalidDataException("Incomplete");
         }
+        await Task.Run(()=>info.VerifyFile(path),token);
+        await File.WriteAllTextAsync(Path.Combine(stage,"update.json"),JsonSerializer.Serialize(info,Program.Json),token);
     }
 }

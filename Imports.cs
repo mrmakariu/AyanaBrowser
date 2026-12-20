@@ -19,10 +19,12 @@ internal sealed partial class Browser
     }
     (int added,int skipped) ImportLogins(string path){
         using var csv=new TextFieldParser(path,Encoding.UTF8,true){HasFieldsEnclosedInQuotes=true,TrimWhiteSpace=false};
-        csv.SetDelimiters(",");
+        var first=csv.PeekChars(8192)??throw new InvalidDataException();
+        csv.SetDelimiters(first.Contains('\t')?"\t":first.Count(c=>c==';')>first.Count(c=>c==',')?";":",");
         var header=csv.ReadFields()??throw new InvalidDataException();
         int Index(params string[] names)=>Array.FindIndex(header,h=>names.Contains(h.Trim().ToLowerInvariant()));
-        int site=Index("url","origin","website"),user=Index("username","login"),secret=Index("password");
+        int site=Index("url","origin","website","сайт","адрес","веб-сайт","адрес сайта"),
+            user=Index("username","login","user name","логин","имя пользователя"),secret=Index("password","пароль");
         if(Math.Min(site,Math.Min(user,secret))<0)throw new InvalidDataException();
         var rows=ReadVault();
         var known=rows.Select(x=>(x.Site,x.User)).ToHashSet();
@@ -125,8 +127,9 @@ internal sealed partial class Browser
             if(entry.ValueKind!=JsonValueKind.Object)continue;
             string Get(string key,string alt="")=>entry.TryGetProperty(key,out var v)&&v.ValueKind!=JsonValueKind.Null?v.ToString():alt;
             bool Flag(string key,bool d=false)=>bool.TryParse(Get(key),out var value)?value:d;
-            var domain=Get("domain").TrimStart('.');
-            var hostOnly=Flag("hostOnly",!Get("domain").StartsWith('.'));
+            var host=Get("domain",Get("host"));
+            var domain=host.TrimStart('.');
+            var hostOnly=Flag("hostOnly",!host.StartsWith('.'));
             var key=Get("name");var val=Get("value");var route=Get("path","/");
             bool secure=Flag("secure");
             if(Uri.CheckHostName(domain)==UriHostNameType.Unknown||(!hostOnly&&!domain.Contains('.'))||
@@ -143,9 +146,10 @@ internal sealed partial class Browser
                     "none" or "no_restriction"=>CoreWebView2CookieSameSiteKind.None,
                     _=>CoreWebView2CookieSameSiteKind.Lax
                 };
-                var expiry=Get("expirationDate",Get("expires"));
+                var expiry=Get("expirationDate",Get("expires",Get("expiration")));
                 if(!Flag("session")&&expiry!=""&&expiry!="-1"){
                     if(!double.TryParse(expiry,NumberStyles.Float,CultureInfo.InvariantCulture,out var seconds)||!double.IsFinite(seconds))continue;
+                    if(seconds>=1_000_000_000_000)seconds/=1000;
                     var dt=DateTime.UnixEpoch.AddSeconds(seconds);
                     if(dt<=DateTime.UtcNow)continue;
                     cookie.Expires=dt;

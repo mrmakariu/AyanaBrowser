@@ -40,14 +40,16 @@ const translateTitle=()=>S.translating?t('Остановить','Stop'):S.transl
 const translateTarget=()=>select('target',t('Язык перевода','Translate to'),[['ru','Русский'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français'],['ja','日本語'],['zh','中文']],t('ru','en'))
 const sponsorAction=()=>S.installing?btn(t('Отменить','Cancel'),'cancelSponsor','','soft'):btn(t('Установить SponsorBlock','Install SponsorBlock'),'sponsor')
 const sponsorBox=()=>`<div class="sponsorBox"><strong>SponsorBlock · YouTube</strong>${p(t('Версия 6.1.7 с GitHub. Браузер сверит контрольную сумму перед установкой.','Version 6.1.7 from GitHub. The package checksum is verified before installation.'))}${S.sponsorStatus?p(S.sponsorStatus):''}${sponsorAction()}</div>`
-const releaseBox=()=>`<strong>AyanaBrowser 0.3.0</strong>${p(S.updateStatus||t('Источник обновлений — GitHub','Updates from GitHub'))}${S.newer?btn(t('Скачать обновление','Download update'),'downloadVersion')+' ':''}${S.checking?'':btn(t('Проверить обновления','Check for updates'),'updates','','soft')}`
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.4.0')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+ ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
+ <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function notice(){
  let value=''
  const msg=str=>`<span class="message">${esc(str)}</span>`
  if(S.translating||S.translated)value=ico('languages')+msg(S.translationInfo)+btn(translateTitle(),'translate','','soft')
  else if(S.googleBlocked)value=ico('triangle-alert')+msg(t('Google проверяет трафик. Пройдите проверку на странице. Если IP меняется, проверьте VPN или прокси.','Google is checking traffic. Complete the challenge below. If your IP changes, check your VPN or proxy.'))+btn(t('Прокси Windows','Windows proxy'),'proxySettings','','soft')+btn(t('Справка Google','Google Help'),'googleHelp','','soft')+btn(t('Искать в DuckDuckGo','Search DuckDuckGo'),'altSearch')
  else if(S.store&&!S.guest)value=ico('puzzle')+msg(S.sponsorStatus||t('Для WebView2 доступна установка из выпуска SponsorBlock на GitHub.','Install the SponsorBlock GitHub release for WebView2.'))+sponsorAction()+pb('extensions')
- else if(!A.url&&S.newer)value=ico('download')+msg(S.updateStatus)+btn(t('Скачать обновление','Download update'),'downloadVersion')
+ else if(!A.url&&S.newer)value=ico('download')+msg(S.updateStatus)+btn(t('Меню','Menu'),'panel','menu','soft')
  else if(S.offerDefault)value=ico('globe')+msg(t('Сделать AyanaBrowser браузером по умолчанию?','Make AyanaBrowser your default browser?'))+btn(t('Выбрать в Windows','Choose in Windows'),'chooseDefault')+btn(t('Позже','Later'),'later','','soft')+b('x','noDefault',t('Больше не предлагать','Don’t ask again'))
  update('#notice',value)
  $('#notice').hidden=!value
@@ -87,7 +89,7 @@ function choices(){
   const key=login?'iAccounts':'iSessions'
   const title=login?t('Пароли и аккаунты','Passwords and accounts'):t('Сеансы сайтов · cookies','Site sessions · cookies')
   const sub=list.length?t('Экспортов найдено · ','Exports found · ')+list.length:opera?t('Откроется экспорт в Opera GX','Opens password export in Opera GX'):
-   login?t('Нет доступного экспорта CSV','No CSV export available'):t('Нет экспорта cookies в формате JSON','No cookie JSON export found')
+   login?t('Нет доступного экспорта CSV','No CSV export available'):t('Нужен экспорт JSON. Входы из Opera напрямую не переносятся.','Requires a JSON export. Opera sessions cannot be copied directly.')
   const select=list.length?`<select id="${key}File" class="field exportChoice" aria-label="${title}">
    ${list.length>1?`<option value="">${t('Выберите один из найденных экспортов','Choose one of the detected exports')}</option>`:''}
    ${list.map(x=>`<option value="${esc(x.id)}">${esc(x.label+' · '+x.date)}</option>`).join('')}
@@ -95,6 +97,8 @@ function choices(){
    </select>`:''
   out+=choose(key,login?'key-round':'globe',title,sub,list.length>0||opera,false,select)
  }
+ out+=`<div class="line">${btn(t('Выбрать папку с экспортами','Select export folder'),'exportFolder',sourceIndex,'soft')}</div>`
+ if(data.chosen)out+=p(t('Все CSV и JSON в папке «','All CSV and JSON files in “')+data.chosen+t('». Проверьте выбор перед переносом.','”. Check your selection before importing.'))
  return out
 }
 function wizard(items){
@@ -148,7 +152,7 @@ function renderChoices(msg){
   for(const [id,value] of Object.entries({iMarks:previous.marks,iHistory:previous.history,iPrefs:previous.prefs,iAccounts:previous.logins,iSessions:previous.sessions})){
    const box=$('#'+id), select=$('#'+id+'File')
    if(!box||box.disabled)continue
-   if(value&&select)select.value=value
+   if(value&&select&&[...select.options].some(o=>o.value===value))select.value=value
    box.checked=!!value&&(!select||select.value===value)
   }
  }
@@ -171,6 +175,7 @@ function chromeUI(){
  update('#secure',b(!A.url?'search':!A.error&&A.url.startsWith('https://')?'lock-keyhole':'triangle-alert','panel',t('Данные сайтов','Site data'),'permissions'))
  update('#addressTools',(S.split?b('arrow-left-right','swap',t('Обменять','Swap'))+b('columns-2','unsplit',t('Одна вкладка','Single view'),'','pink'):'')+(S.hasVault&&A.url?b('key-round','vault',t('Мои аккаунты','My accounts'),'current'):'')+(A.zoom!==1?btn(Math.round(A.zoom*100)+'%','zoom','0','ico'):'')+b('bookmark','mark',t('В закладки','Bookmark')+' · Ctrl+D','',S.marked?'sel':'',!A.url))
  update('#tools',(on('shieldBtn',true)?b(on('shield',true)?'shield-check':'shield-off','panel',t('Защита','Protection'),'privacy',on('shield',true)?'pink':''):'')+b('languages','translate',translateTitle(),'',S.translating||S.translated?'sel':'',!A.url)+['extensions','downloads'].filter(x=>on(x+'Btn',true)).map(x=>pb(x,'optional')).join('')+`<button class="profile" data-panel="profiles" title="${esc(S.name)}">${S.guest?ico('venetian-mask'):esc(S.name.slice(0,1).toUpperCase())}</button>`+pb('menu'))
+ if(searchBox&&lastActive!==A.id)hideSuggestions()
  const addr=$('#url')
  addr.placeholder=t('Поиск или адрес сайта','Search or enter an address')
  if(document.activeElement!==addr||lastActive!==A.id)addr.value=A.url
@@ -323,7 +328,7 @@ function panelHTML(){
  const webtools=()=>!web?p(t('Откройте сайт для доступа к инструментам страницы.','Open a site for page tools.')):
  row('camera',t('Снимок страницы','Screenshot'),'shot','','Ctrl+Shift+S')+row('file-down',t('Сохранить в PDF','Save to PDF'),'pdf')+row('printer',t('Печать','Print'),'print','','Ctrl+P')+pr('reader')+pr('qr')+row('picture-in-picture-2',t('Картинка в картинке','Picture in picture'),'pip')+row('volume-2',A.muted?t('Включить звук','Unmute'):t('Выключить звук','Mute'),'mute')+row('code-xml','DevTools','dev')
  switch(panel){
- case 'menu':return (web?zoom():'')+row('plus',t('Новая вкладка','New tab'),'new','','Ctrl+T')+row('venetian-mask',t('Гостевое окно','Guest window'),'guest','','Ctrl+Shift+N')+pr('palette','Ctrl+K')+prs('tabs marks history downloads tools tasks extensions password sources appearance settings')+(!web?row('maximize',t('На весь экран','Full screen'),'full','','F11'):'')+p('AyanaBrowser 0.3.0 · WebView2')
+ case 'menu':return '<div id="releaseCard">'+releaseBox()+'</div>'+(web?zoom():'')+row('plus',t('Новая вкладка','New tab'),'new','','Ctrl+T')+row('venetian-mask',t('Гостевое окно','Guest window'),'guest','','Ctrl+Shift+N')+pr('palette','Ctrl+K')+prs('tabs marks history downloads tools tasks extensions password sources appearance settings')+(!web?row('maximize',t('На весь экран','Full screen'),'full','','F11'):'')
  case 'palette':return filter()+'<div id="commands">'+row('rotate-ccw',t('Вернуть вкладку','Reopen tab'),'undo')+row('moon',t('Выгрузить фоновые вкладки','Unload background tabs'),'hibernate')+prs('tabs marks history downloads spaces profiles notes tasks tools extensions settings keys privacy sources appearance password aya split')+webtools()+'</div>'
  case 'tools':return webtools()+prs('aya password tasks')+h(t('Открывать набор сайтов','Launch a set of websites'))+p(t('До 10 URL, каждый с https:// на отдельной строке.','Up to 10 URLs, each starting with https:// on its own line.'))+`<textarea class="field" rows="3" data-pref="batch">${esc(g('batch'))}</textarea>`+btn(t('Открыть набор','Launch set'),'batch')+h(t('Буфер обмена','Clipboard'))+btn(t('Прочитать текст','Read text'),'paste','','soft')+`<div id="clip" class="read">${esc(clip)}</div>`
  case 'tabs':case 'split':{
@@ -344,7 +349,8 @@ function panelHTML(){
  case 'extensions':return S.guest?p(t('В гостевом окне расширения выключены.','Disabled for guests.')):'<div id="sponsorCard">'+sponsorBox()+'</div>'+p(t('Поддерживаются распакованные расширения Manifest V3 в пределах API WebView2. Папку после установки перемещать нельзя.','Unpacked Manifest V3 within WebView2 API limits. Keep the source folder in place.'))+toggle('developer',t('Режим разработчика','Developer mode'))+(on('developer')?btn(t('Загрузить из папки','Load folder'),'install'):'')+items.map(o=>`<div class="card"><b>${esc(o.name)}</b><p>${esc(o.id)}</p>${btn(o.isEnabled?t('Выключить','Disable'):t('Включить','Enable'),'toggleExt',o.id,'soft')} ${b('trash','delExt',del,o.id)}</div>`).join('')
  case 'profiles':return items.map(o=>row(o.locked?'lock':o.id===S.profile?'check':'user',o.name,'switch',o.id)).join('')+row('venetian-mask',t('Гостевое окно','Guest mode'),'guest')+field('profileName',t('Имя профиля','Profile name'))+btn(t('Создать','Create'),'createProfile')+(S.guest?'':' '+btn(t('Переименовать','Rename'),'renameProfile','','soft')+row('key-round',items.find(o=>o.id===S.profile)?.locked?t('Снять пароль','Remove lock'):t('Пароль при входе','Set startup password'),'lock')+p(t('Пароль проверяется при открытии профиля. Это локальная блокировка интерфейса.','The password locks the interface when opening this profile.'))+h(t('Копия данных оболочки','Application backup'))+p(t('Вкладки, закладки, история, заметки и настройки. Восстановление под той же учётной записью Windows. Без паролей сайтов и cookies.','Tabs, bookmarks, history, notes and settings. Restore on this Windows account. Excludes website credentials and cookies.'))+row('archive',t('Сохранить копию','Back up'),'backup')+row('archive',t('Восстановить','Restore'),'restoreBackup'))
  case 'sources':return wizard(items)
- case 'settings':return '<div id="releaseCard">'+releaseBox()+'</div>'+toggle('updates',t('Проверять раз в сутки','Check daily'),true)+h(t('Браузер по умолчанию','Default browser'))+(S.chosen?p(t('AyanaBrowser открывает ссылки HTTP и HTTPS.','AyanaBrowser opens HTTP and HTTPS links.')):btn(t('Выбрать в Windows','Choose in Windows'),'chooseDefault')+toggle ('noDefault',t('Не предлагать при запуске','Hide startup prompt')))+h(t('Язык и звук','Language and sound'))+toggle('tabSound',t('Звук открытия и закрытия вкладок','Tab sounds'),true)+translateTarget()+select('lang','Язык / Language',[['ru','Русский'],['en','English']],'ru')+prs('appearance profiles privacy password keys extensions sources')+h(t('Поиск','Search'))+select('engine',t('Поисковая система','Search engine'),[['https://www.google.com/search?q={q}','Google'],['https://ya.ru/search/?text={q}','Яндекс'],['https://duckduckgo.com/?q={q}','DuckDuckGo'],['https://www.bing.com/search?q={q}','Bing'],['https://search.brave.com/search?q={q}','Brave']])+
+ case 'settings':return toggle('updates',t('Проверять обновления раз в сутки','Check for updates daily'),true)+h(t('Браузер по умолчанию','Default browser'))+(S.chosen?p(t('AyanaBrowser открывает ссылки HTTP и HTTPS.','AyanaBrowser opens HTTP and HTTPS links.')):btn(t('Выбрать в Windows','Choose in Windows'),'chooseDefault')+toggle ('noDefault',t('Не предлагать при запуске','Hide startup prompt')))+h(t('Язык и звук','Language and sound'))+toggle('tabSound',t('Звук открытия и закрытия вкладок','Tab sounds'),true)+translateTarget()+select('lang','Язык / Language',[['ru','Русский'],['en','English']],'ru')+prs('appearance profiles privacy password keys extensions sources')+h(t('Поиск','Search'))+select('engine',t('Поисковая система','Search engine'),[['https://www.google.com/search?q={q}','Google'],['https://ya.ru/search/?text={q}','Яндекс'],['https://duckduckgo.com/?q={q}','DuckDuckGo'],['https://www.bing.com/search?q={q}','Bing'],['https://search.brave.com/search?q={q}','Brave']])+
+ toggle('suggest',t('Подсказки при вводе','Search suggestions'),true)+(S.guest?'':toggle('onlineSuggest',t('Запрашивать подсказки у поисковика','Get suggestions from search provider'),true)+p(t('При включении текст запроса передаётся выбранному поисковику по мере ввода.','When enabled, search text goes to your search provider as you type.')))+
  pref('engine',t('Свой URL с {q}','Custom URL with {q}'),g('engine','https://www.google.com/search?q={q}'))+
  h(t('Запуск и память','Startup and memory'))+toggle('restore',t('Возвращать вкладки','Restore session'),true)+toggle('warm',t('Запускать движок сайтов заранее','Warm up site engine'))+toggle('preload',t('Сразу загружать ещё две вкладки','Preload two more tabs'))+toggle('eco',t('Экономия энергии · сон через 2 мин','Battery saver · sleep after 2 min'))+toggle('low',t('Слабый ПК · до 3 загруженных вкладок','Low memory · target 3 loaded tabs'))+
  pref('sleep',t('Выгружать через N минут · 0 выкл.','Sleep after minutes · 0 off'),'20','number')+pref('limit',t('Лимит загруженных вкладок · 0 выкл.','Loaded tab target · 0 off'),'12','number')+pref('keep',t('Не выгружать · домены через пробел','Keep awake · domains separated by spaces'))+p(t('Выгрузка может сбросить несохранённый ввод. Закрепите важные вкладки.','Sleeping tabs can lose unsaved forms. Pin important tabs.'))+pr('tasks')
@@ -393,6 +399,7 @@ function drawPanel(reset=false){
  $('#body').innerHTML=panelHTML();$('#body').scrollTop=scroll
 }
 function show(next){
+ hideSuggestions()
  if(panel==='sources')post('leaveWizard')
  panel=next||''
  if(panel==='sources'){
@@ -480,8 +487,110 @@ document.addEventListener('change',e=>{
  if(el.dataset.pref){post('pref',el.type==='checkbox'?+el.checked:el.value,el.dataset.pref)}
  if(el.dataset.task){D.todos[+el.dataset.task].done=el.checked;saveTodos()}
 })
+let searchBox=null, searchRows=[], searchIndex=-1, searchSeq=0, searchTimer, typed='',localRows=[]
+const searchPopup=$('#suggestList'), searchSpace=$('#suggestSpace')
+function hideSuggestions(){
+ if(!searchBox&&searchPopup.hidden)return
+ searchSeq++
+ clearTimeout(searchTimer)
+ if(searchBox){searchBox.setAttribute('aria-expanded','false');searchBox.removeAttribute('aria-activedescendant')}
+ searchBox=null;searchIndex=-1;searchRows=[];typed='';localRows=[]
+ searchPopup.hidden=searchSpace.hidden=true
+ searchPopup.innerHTML=''
+ post('cancelSuggest')
+ layout()
+}
+function placeSuggestions(){
+ if(searchPopup.hidden||!searchBox)return
+ const ref=(searchBox.id==='url'?$('#omnibox'):searchBox.closest('.search')).getBoundingClientRect()
+ const width=Math.min(Math.max(320,ref.width),innerWidth-24)
+ const below=innerHeight-ref.bottom, above=ref.top
+ const up=searchBox.id==='query'&&below<220&&above>below
+ Object.assign(searchPopup.style,{width:width+'px',left:Math.max(12,Math.min(ref.left,innerWidth-width-12))+'px',
+  maxHeight:Math.max(92,Math.min(330,(up?above:below)-22))+'px',bottom:up?(innerHeight-ref.top+7)+'px':'auto',top:up?'auto':(ref.bottom+7)+'px'})
+ const live=searchBox.id==='url'&&!!(A.url||S.split)
+ searchSpace.hidden=!live
+ if(live)searchSpace.style.height=searchPopup.offsetHeight+12+'px'
+ layout()
+}
+function paintSuggestions(){
+ const el=searchBox
+ if(!el)return
+ searchPopup.innerHTML=searchRows.map((x,i)=>`<button id="sug-${i}" role="option" aria-selected="${i===searchIndex}" tabindex="-1" data-pick="${i}">
+  ${ico(x.icon)}<span class="grow cut">${esc(x.label)}</span><small class="cut">${esc(x.hint)}</small>${ico('arrow-right')}</button>`).join('')
+ el.setAttribute('role','combobox');el.setAttribute('aria-autocomplete','list');el.setAttribute('aria-controls','suggestList')
+ el.setAttribute('aria-expanded','true')
+ if(searchIndex>=0)el.setAttribute('aria-activedescendant','sug-'+searchIndex)
+ else el.removeAttribute('aria-activedescendant')
+ searchPopup.hidden=false;placeSuggestions()
+ if(searchIndex>=0)$('#sug-'+searchIndex)?.scrollIntoView({block:'nearest'})
+}
+function localMatches(input){
+ const q=input.toLocaleLowerCase(), links=[], seen=new Set()
+ for(const [items,icon] of [[D.marks,'bookmark'],[D.quick,'layout-dashboard'],[D.history,'rotate-ccw-clock']]){
+  for(const x of items||[]){
+   if(!x.url||seen.has(x.url)||!(x.title+' '+x.url).toLocaleLowerCase().includes(q))continue
+   let host
+   try{const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol))continue;host=u.hostname}catch{continue}
+   links.push({icon,label:x.title||host,hint:host,value:x.url,cmd:'go'})
+   seen.add(x.url)
+   if(links.length>=4)return links
+  }
+ }
+ return links
+}
+function startSuggest(el,online){
+ if(!on('suggest',true)||!el.value.trim()||el.value.length>180){hideSuggestions();return}
+ clearTimeout(searchTimer);post('cancelSuggest')
+ const seq=String(++searchSeq)
+ searchBox=el;typed=el.value;searchIndex=-1
+ const text=typed.trim()
+ localRows=localMatches(text)
+ searchRows=[{icon:'search',label:text,hint:t('Поиск или переход','Search or open'),value:text,cmd:'go'},...localRows]
+ paintSuggestions()
+ if(online&&on('onlineSuggest',true)&&!S.guest&&text.length>=2){
+  searchTimer=setTimeout(()=>{if(String(searchSeq)===seq&&document.activeElement===el)post('suggest',text,seq)},300)
+ }
+}
+function receiveSuggestions(msg){
+ if(!searchBox||msg.revision!==String(searchSeq)||msg.text!==typed.trim()||document.activeElement!==searchBox||searchIndex>=0)return
+ const list=msg.items.filter(x=>x.toLowerCase()!==msg.text.toLowerCase()).slice(0,5).map(x=>({
+  icon:'search',label:x,hint:'',value:x,cmd:'searchText'
+ }))
+ searchRows=[searchRows[0],...localRows.slice(0,2),...list,...localRows.slice(2)].slice(0,8)
+ paintSuggestions()
+}
+function pickSuggestion(index){
+ const row=searchRows[index],el=searchBox
+ if(!el||!row)return
+ hideSuggestions();el.blur()
+ if(el.id==='query')el.value=''
+ show();post(row.cmd,row.value)
+}
+function suggestKey(e){
+ if(!searchBox||e.target!==searchBox||e.isComposing)return false
+ if(e.key==='Escape'){e.preventDefault();searchBox.value=typed;hideSuggestions();return true}
+ if(e.key==='Enter'&&searchIndex!==-1){e.preventDefault();pickSuggestion(searchIndex);return true}
+ if(!['ArrowDown','ArrowUp'].includes(e.key))return false
+ e.preventDefault()
+ searchIndex+=e.key==='ArrowDown'?1:-1
+ if(searchIndex===searchRows.length)searchIndex=-1
+ if(searchIndex===-2)searchIndex=searchRows.length-1
+ searchBox.value=searchRows[searchIndex]?.value??typed;paintSuggestions()
+ return true
+}
+searchPopup.addEventListener('mousedown',e=>e.preventDefault())
+searchPopup.addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(b)pickSuggestion(+b.dataset.pick)})
+document.addEventListener('focusout',e=>{if(e.target===searchBox)hideSuggestions()})
+document.addEventListener('compositionend',e=>{if(['query','url'].includes(e.target.id))startSuggest(e.target,true)})
+window.addEventListener('resize',placeSuggestions)
+$('#home').addEventListener('scroll',()=>{if(searchBox?.id==='query')placeSuggestions()})
 document.addEventListener('input',e=>{
  const el=e.target
+ if(el.id==='query'||el.id==='url'){
+  if(!e.isComposing)startSuggest(el,!['insertFromPaste','insertFromDrop'].includes(e.inputType))
+  return
+ }
  if(el.classList.contains('note')){
   D.note=el.value;post('note',el.value)
   document.querySelectorAll('.note').forEach(n=>{if(n!==el)n.value=D.note})
@@ -494,6 +603,7 @@ document.addEventListener('input',e=>{
 $('#url').onfocus=e=>e.target.select()
 $('#url').onblur=e=>e.target.value=A.url||''
 document.addEventListener('keydown',e=>{
+ if(e.isComposing||suggestKey(e))return
  const el=e.target
  if(el.id==='keys'&&(e.altKey||e.ctrlKey)){
   e.preventDefault()
@@ -522,6 +632,10 @@ chrome.webview.addEventListener('message',e=>{
   if(panel&&(prev!==g('lang')||(['appearance','settings','privacy','password','keys','extensions','tabs','tab','spaces','marks','history','closed','quick','split'].includes(panel)&&msg.info&&!$('#filter')?.value&&(!document.activeElement?.dataset?.pref||document.activeElement.type==='checkbox'||document.activeElement.tagName==='SELECT'))))drawPanel()
   break
  }
+ case 'suggestions':receiveSuggestions(msg);break
+ case 'updateProgress':
+  if(S.checking){S.updatePercent=msg.percent;if($('#releaseCard'))update('#releaseCard',releaseBox())}
+  break
  case 'size':S.max=msg.max;if(S.tabs)chromeUI();break
  case 'wall':wall=msg.data;home();break
  case 'panel':show(msg.panel);break

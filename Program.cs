@@ -16,12 +16,20 @@ internal static class Program
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal static readonly Dictionary<string,Browser> Windows = new();
     public static bool Test;
+    internal static string? UpdatedId;
+    internal static bool UpdateFailed;
     [STAThread]
     static void Main(string[] args)
     {
         Watch.Restart();
         ApplicationConfiguration.Initialize();
         Test = args is ["--selftest"];
+        if(args is ["--apply-update",var pid,var mode]&&int.TryParse(pid,out int parent)&&mode is "normal" or "test"){
+            Environment.ExitCode=Updater.Apply(parent,mode=="test");return;
+        }
+        if(args is [var restart,var token]&&restart is "--updated" or "--update-failed"&&Guid.TryParseExact(token,"N",out _)){
+            UpdatedId=token;UpdateFailed=restart=="--update-failed";
+        }
         if(args is ["--register"]){
             try{DefaultBrowser.Register();}catch{Environment.ExitCode=1;}
             return;
@@ -204,6 +212,9 @@ internal static class Addresses
         if(Http(s))return new Uri(s).AbsoluteUri;
         if(!s.Any(char.IsWhiteSpace)&&Uri.TryCreate("https://"+s,UriKind.Absolute,out var uri) &&
            (uri.Host.Contains('.')||uri.Host=="localhost"||uri.Host.Contains(':'))&&uri.UserInfo==""&&!s.Contains("://"))return uri.AbsoluteUri;
+        return Search(s,search);
+    }
+    internal static string Search(string s,string search){
         if(!Http(search)||!search.Contains("{q}")) search="https://www.google.com/search?q={q}";
         return search.Replace("{q}",Uri.EscapeDataString(s));
     }

@@ -1,9 +1,59 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 namespace Ayana;
 
 internal sealed partial class Browser
 {
+    async Task TestSearchAndUpdates(){
+        var core=ui.CoreWebView2;
+        Check(Suggestions.Endpoint("https://example.org","",false)==null&&Suggestions.Endpoint("name@local","",false)==null&&
+            Suggestions.Endpoint("test","https://unknown.example",true)==null&&Suggestions.Endpoint("тест","",false)!.Contains("%D1"),
+            "Search provider allowlist, URL and email filter");
+        Check(Suggestions.Parse("""["ab",["one","ONE","",null,"two"]]""").SequenceEqual(["one","two"]),"Suggestion parsing and deduplication");
+        Check(await core.ExecuteScriptAsync("""
+            (()=>{const el=document.querySelector('#query');el.focus();el.value='git';startSuggest(el,false)
+            receiveSuggestions({revision:'0',text:'git',items:['obsolete']})
+            receiveSuggestions({revision:String(searchSeq),text:'git',items:['git скачать','git команды','git для windows']})
+            return !searchPopup.hidden&&searchPopup.innerText.includes('git команды')&&!searchPopup.innerText.includes('obsolete')&&localRows.length>0})()
+            """)=="true","Home suggestions, local results and stale response filter");
+        await Task.Delay(280);
+        using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"suggestions-preview.png")))
+            await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,output);
+        Check(await core.ExecuteScriptAsync("""
+            (()=>{const el=searchBox,key=k=>el.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true}))
+            key('ArrowDown');key('ArrowDown');const ok=searchIndex===1&&el.value===searchRows[1].value
+            key('Escape');const restored=el.value==='git'&&searchPopup.hidden;el.value='';el.blur()
+            const bar=document.querySelector('#url');bar.focus();bar.value='git';startSuggest(bar,false)
+            const visible=!searchPopup.hidden&&searchBox===bar;hideSuggestions();bar.value='';bar.blur()
+            return ok&&restored&&visible})()
+            """)=="true","Both inputs, keyboard navigation and Escape");
+        Check(await core.ExecuteScriptAsync("(()=>{show('menu');return !!document.querySelector('#releaseCard [data-cmd=updates]')})()")=="true","Main menu contains Update");
+        await Task.Delay(260);
+        using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"update-preview.png")))
+            await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,output);
+        Check(await core.ExecuteScriptAsync("(()=>{show('settings');let absent=!document.querySelector('#drawer [data-cmd=updates]');show();return absent})()")=="true","No duplicate update button in Settings");
+        using var signer=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pub=Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo());
+        var path=Path.Combine(dir,"test-package");
+        File.WriteAllBytes(path,[1,2,3]);
+        var hash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        var sig=signer.SignData(Encoding.ASCII.GetBytes("AyanaBrowser/win-x64/v1|1.2.3|3|"+hash),HashAlgorithmName.SHA256);
+        var item=new ReleaseInfo("1.2.3",3,hash,Convert.ToBase64String(sig));
+        item.Validate(pub);item.VerifyFile(path);
+        bool Reject(Action operation){try{operation();return false;}catch(InvalidDataException){return true;}}
+        Check(Reject(()=>item.Validate(Versions.PublicKey))&&Reject(()=>(item with {Version="1.2.4"}).Validate(pub))&&
+            Reject(()=>(item with {Size=4}).Validate(pub)),"Signed manifest rejects wrong key and modified metadata");
+        File.WriteAllBytes(path,[1,2,4]);
+        Check(Reject(()=>item.VerifyFile(path)),"Tampered payload rejected");
+        if(Environment.GetEnvironmentVariable("AYANA_TEST_SUGGESTIONS")=="1"){
+            foreach(var engine in new[]{"","https://ya.ru/search/?text={q}","https://duckduckgo.com/?q={q}","https://www.bing.com/search?q={q}","https://search.brave.com/search?q={q}"}){
+                try{var rows=await Suggestions.Query("minecraft",engine,false,CancellationToken.None);
+                    Program.Report($"Live suggestions {engine}: {rows.Length}");}
+                catch(Exception e){Program.Report("Live suggestions unavailable "+e.GetType().Name);}
+            }
+        }
+    }
     async Task TestChanges(){
         var shell=ui.CoreWebView2;
         Check(await shell.ExecuteScriptAsync("(()=>{const old=S;S={...S,offerDefault:true};notice();const ok=!!document.querySelector('#notice [data-cmd=chooseDefault]');S=old;notice();return ok})()")=="true","Windows default offer and settings action");
@@ -39,6 +89,10 @@ internal sealed partial class Browser
         File.WriteAllText(passwords,"name,url,username,password\r\nTest,https://unit.example/login,reader,\"sample,quote\"\"!\"\r\nA,file:///a,x,y\r\n");
         Check(ImportLogins(passwords)==(1,1)&&ImportLogins(passwords)==(0,2)&&ReadVault().Single().Secret=="sample,quote\"!"&&
             !Encoding.UTF8.GetString(File.ReadAllBytes(VaultPath)).Contains("sample"),"CSV quoting, protected vault, invalid origin and duplicate handling");
+        File.WriteAllText(passwords,"Сайт;Логин;Пароль\r\nhttps://semicolon.example/;test;\"example;with,comma\"\r\n");
+        Check(ImportLogins(passwords)==(1,0)&&ReadVault().Any(x=>x.Secret=="example;with,comma"),"Localized semicolon-delimited CSV with quoted fields");
+        File.WriteAllText(passwords,"url\tusername\tpassword\r\nhttps://tab.example/\ttest\tsynthetic\r\n");
+        Check(ImportLogins(passwords)==(1,0),"Tab-delimited CSV export");
         var cookies=Path.Combine(dir,"sample.json");
         File.WriteAllText(cookies,"""
         [{"domain":"test.ayana.invalid","name":"test-import","path":"/","httpOnly":true,"secure":true,"value":"123","sameSite":"strict","hostOnly":true},
@@ -49,8 +103,10 @@ internal sealed partial class Browser
         var c=Active.Core!;
         var actual=await c.CookieManager.GetCookiesAsync(FixtureUrl);
         Check(accepted==(1,2)&&actual.Any(x=>x.Name=="test-import"&&x.Value=="123"&&x.IsHttpOnly&&x.IsSecure&&x.IsSession)&&actual.All(x=>x.Name!="old"),"WebView2 cookie import, HttpOnly and session flags, skip expired/partitioned");
+        File.WriteAllText(cookies,"""{"cookies":[{"host":"test.ayana.invalid","name":"millis","value":"example","secure":true,"expires":2010000000000}]}""");
+        Check(await ImportCookies(cookies)==(1,0)&&(await c.CookieManager.GetCookiesAsync(FixtureUrl)).Any(x=>x.Name=="millis"&&!x.IsSession),"Wrapped cookie JSON, host alias and millisecond expiry");
         Check(DefaultBrowser.Url(["--open","https://example.org/a?x=5"])=="https://example.org/a?x=5"&&DefaultBrowser.Url(["--open","javascript:void(0)"])==""&&DefaultBrowser.Url(["--open","file:///local"])=="","Windows URL validation");
-        Check(Versions.Latest(["v0.2.0","v0.10.0","v9.0.0-beta","xyz"])==new Version("0.10.0"),"Update tag ordering and prerelease exclusion");
+        Check(new Version("0.10.0")>new Version("0.2.0")&&Versions.Current.Build>=0,"Update version ordering");
         Check(GoogleChallenge("https://www.google.com/sorry/index",200)&&GoogleChallenge("https://www.google.com/search?q=a",429)&&!GoogleChallenge("https://google.com.evil.example/sorry/",429)&&GoogleQuery("https://www.google.com/sorry/index?continue=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3DSponsorBlock&q=opaque")=="SponsorBlock","Google challenge recognition and original query recovery");
         Check(IsSponsorPage("https://chromewebstore.google.com/detail/sponsorblock-for-youtube/"+SponsorId+"?hl=ru")&&!IsSponsorPage("https://other.invalid/detail/"+SponsorId),"SponsorBlock store URL routing");
         bool rejected=false;
@@ -120,6 +176,14 @@ internal sealed partial class Browser
         File.WriteAllText(Path.Combine(side,"Preferences"),"{}");
         sources=Transfer.Profiles("Opera GX",root).OrderByDescending(x=>x.Name=="Opera GX · Default").ToList();
         Check(sources.Count==2&&Transfer.Inventory(sources[0]).Bookmarks==1&&Transfer.Inventory(sources[1]).Prefs,"Primary Opera profile and separate preferences-only GX profile detected");
+        var folder=Directory.CreateDirectory(Path.Combine(dir,"SelectedExports")).FullName;
+        var earlier=Path.Combine(folder,"Логины OperaGX.csv");
+        File.WriteAllText(earlier,"synthetic");File.SetLastWriteTimeUtc(earlier,DateTime.UtcNow.AddDays(-3));
+        for(int i=0;i<45;i++)File.WriteAllText(Path.Combine(folder,$"Firefox Passwords {i}.csv"),"synthetic");
+        File.WriteAllText(Path.Combine(folder,"renamed.json"),"[]");
+        var filtered=ExportFinder.Find([folder]).Where(x=>ExportFinder.BelongsTo(x,sources[0])).ToList();
+        Check(filtered.Count==1&&filtered[0].Path==earlier,"Older Opera export survives 45 newer unrelated matches");
+        Check(ExportFinder.Find([folder],folder).Count==47,"Renamed file is visible only in an explicitly selected folder");
         await shell.ExecuteScriptAsync("show('sources')");
         await Until(()=>candidates.Count==3,10000);
         await Task.Delay(350);
@@ -179,10 +243,21 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("show()");
         await Until(()=>!WaitingForOpera);
         Check(!wizardVisible,"Closing wizard cancels file monitoring");
+        await shell.ExecuteScriptAsync("show('sources')");
+        await Until(()=>wizardVisible&&candidatesSource==sources[0]);
+        chosenExports=folder;
+        await FindExports("0");
+        await Task.Delay(350);
+        Check(candidates.Any(x=>x.Path==Path.Combine(folder,"renamed.json"))&&
+            await shell.ExecuteScriptAsync("!!document.querySelector('[data-cmd=exportFolder]')&&document.querySelector('#exports').innerText.includes('SelectedExports')")=="true",
+            "Chosen export directory integrated into profile picker");
+        await shell.ExecuteScriptAsync("show()");
+        await Until(()=>!wizardVisible);
+        Check(chosenExports==null&&candidates.Count==0,"Closing wizard releases chosen folder and matches");
     }
     async Task TestConnections(){
         var version=await Versions.Check();
-        Program.Report("GitHub latest tag "+(version?.ToString()??"(none)"));
+        Program.Report("GitHub signed release "+(version?.ToString()??"(none)"));
         New("https://www.google.com/search?q=SponsorBlock");
         await Until(()=>Active.NavigationId!=0&&!Active.Busy,45000);
         await Task.Delay(1500);

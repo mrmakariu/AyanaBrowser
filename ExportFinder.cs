@@ -53,25 +53,26 @@ internal static class ExportFinder
         }
         return paths;
     }
-    internal static List<ExportCandidate> Find(IEnumerable<string> folders){
+    internal static List<ExportCandidate> Find(IEnumerable<string> folders,string? chosen=null){
         var found=new List<ExportCandidate>();
         foreach(var folder in folders.Distinct(StringComparer.OrdinalIgnoreCase)){
             if(!LocalFolder(folder))continue;
             try{
+                bool explicitFolder=string.Equals(folder,chosen,StringComparison.OrdinalIgnoreCase);
                 var options=new EnumerationOptions{IgnoreInaccessible=true,RecurseSubdirectories=false,
                     AttributesToSkip=FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.System|FileAttributes.Hidden|FileAttributes.Offline};
                 foreach(var f in new DirectoryInfo(folder).EnumerateFiles("*",options)){
                     var name=f.Name.ToLowerInvariant();
                     if(f.Length<=0||f.Length>32_000_000||name.Any(c=>char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format))continue;
                     bool passwords=f.Extension.Equals(".csv",StringComparison.OrdinalIgnoreCase)&&
-                        new[]{"password","парол","logins","логины","opera gx","opera_gx","opera-gx"}.Any(name.Contains);
+                        (explicitFolder||new[]{"password","парол","login","логин","account","аккаунт","opera gx","opera_gx","opera-gx","operagx","опера gx","учётные данные","учетные данные"}.Any(name.Contains));
                     bool cookies=f.Extension.Equals(".json",StringComparison.OrdinalIgnoreCase)&&
-                        new[]{"cookie","куки"}.Any(name.Contains);
+                        (explicitFolder||new[]{"cookie","куки","кука","куков"}.Any(name.Contains));
                     if(passwords||cookies)found.Add(new(Guid.NewGuid().ToString("N"),f.FullName,passwords,f.Length,f.LastWriteTimeUtc));
                 }
             }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
         }
-        return found.OrderByDescending(x=>x.Modified).Take(40).ToList();
+        return found.OrderByDescending(x=>x.Modified).ToList();
     }
     internal static bool Unchanged(ExportCandidate item){
         try{
@@ -83,7 +84,9 @@ internal static class ExportFinder
     internal static bool BelongsTo(ExportCandidate file,Source source){
         var name=Path.GetFileNameWithoutExtension(file.Path).ToLowerInvariant();
         var known=new[]{"opera","chrome","edge","firefox","brave","vivaldi","chromium","yandex"};
-        var brand=known.FirstOrDefault(b=>name.Contains(b,StringComparison.Ordinal));
+        var parts=System.Text.RegularExpressions.Regex.Split(name,@"[^\p{L}\p{N}]+");
+        var brand=known.FirstOrDefault(b=>parts.Contains(b));
+        if(parts.Contains("operagx")||parts.Contains("опера"))brand="opera";
         return brand==null||source.Name.StartsWith(brand,StringComparison.OrdinalIgnoreCase)||
             brand=="yandex"&&source.Name.StartsWith("Яндекс");
     }
@@ -105,22 +108,39 @@ internal sealed partial class Browser
 {
     List<ExportCandidate> candidates=[];
     int searchSerial;
+    string? chosenExports;
+    async Task ChooseExports(string index){
+        if(!wizardVisible||guest||migrating||WaitingForOpera)return;
+        using var picker=new FolderBrowserDialog{UseDescriptionForTitle=true,ShowNewFolderButton=false,
+            Description=T("Выберите папку с вашими экспортами CSV и JSON","Select the folder with your CSV and JSON exports")};
+        if(picker.ShowDialog(this)!=DialogResult.OK||!wizardVisible)return;
+        var path=Path.TrimEndingDirectorySeparator(picker.SelectedPath);
+        if(!ExportFinder.LocalFolder(path)){
+            Toast(T("Выберите локальную папку без ссылок.","Select a local folder without links."));return;
+        }
+        chosenExports=path;
+        await FindExports(index);
+    }
     internal static string DisplayPath(string path)=>Path.GetFileName(path)+"  ·  "+Path.GetFileName(Path.GetDirectoryName(path));
     async Task FindExports(string index){
+        if(!wizardVisible)return;
         int serial=++searchSerial;
         var source=int.TryParse(index,out int i)&&i>=0&&i<sources.Count?sources[i]:sources.FirstOrDefault(x=>x.Name.StartsWith("Opera GX"));
         var folders=guest?new List<string>():await Task.Run(()=>SearchFolders(source));
-        var entries=await Task.Run(()=>ExportFinder.Find(folders).Where(x=>source==null||ExportFinder.BelongsTo(x,source)).ToList());
+        var chosen=chosenExports;
+        if(!guest&&chosen!=null&&!folders.Contains(chosen,StringComparer.OrdinalIgnoreCase))folders.Add(chosen);
+        var entries=await Task.Run(()=>ExportFinder.Find(folders,chosen).Where(x=>source==null||
+            string.Equals(Path.GetDirectoryName(x.Path),chosen,StringComparison.OrdinalIgnoreCase)||ExportFinder.BelongsTo(x,source)).ToList());
         var available=source==null?default:await Task.Run(()=>Transfer.Inventory(source));
         if(serial!=searchSerial||!IsLive||closing)return;
+        var prior=candidates.ToDictionary(x=>(x.Path,x.Bytes,x.Modified));
         for(int n=0;n<entries.Count;n++){
             var hit=entries[n];
-            var prior=candidates.FirstOrDefault(x=>x.Path==hit.Path&&x.Bytes==hit.Bytes&&x.Modified==hit.Modified);
-            if(prior!=null)entries[n]=prior;
+            if(prior.TryGetValue((hit.Path,hit.Bytes,hit.Modified),out var same))entries[n]=same;
         }
         candidates=entries;candidatesSource=source;
         var opera=!guest&&source?.Name.StartsWith("Opera GX · ")==true&&(Program.Test||ExportFinder.OperaExe()!=null);
-        Send(new{kind="exports",source=index,opera,hasVault=!guest&&File.Exists(VaultPath),
+        Send(new{kind="exports",source=index,opera,chosen=Path.GetFileName(chosen),hasVault=!guest&&File.Exists(VaultPath),
             available=new{available.Marks,available.History,available.Prefs,available.Bookmarks,available.Tiles},
             folders=folders.Select(f=>Path.GetFileName(f)),items=entries.Select(x=>new{x.Id,x.Passwords,
             label=DisplayPath(x.Path),date=x.Modified.ToLocalTime().ToString("dd.MM.yyyy HH:mm")})});

@@ -32,7 +32,7 @@ internal sealed partial class Browser:Form
     internal Browser(string key,string path,string label,bool priv){
         id=key;dir=path;name=label;guest=priv;
         m=File.Exists(StateFile)?Model.Read(StateFile):new();
-        if(!m.On("restore",true))m.Tabs.Clear();
+        if(!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
         if(!m.Tabs.Any(t=>t.Space==m.Space))m.Tabs.Add(new(){Space=m.Space});
         if(!m.Tabs.Any(t=>t.Id==m.Active&&t.Space==m.Space))m.Active=m.Tabs.First(t=>t.Space==m.Space).Id;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -143,7 +143,7 @@ internal sealed partial class Browser:Form
         if(!IsLive||m.Tabs.Count==0)return;
         var a=Active;
         Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
-        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,sponsorStatus,installing=sponsorRequest!=null,store=IsSponsorPage(a.Url),a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=IsSponsorPage(a.Url),a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,t.Icon,t.Error}),
@@ -161,6 +161,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
+        updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
         sponsorRequest?.Cancel();
         foreach(var page in m.Tabs)page.Translation?.Cancel();

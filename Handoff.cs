@@ -19,6 +19,11 @@ internal sealed partial class Browser
     }
     List<string> SearchFolders(Source? source)=>Program.Test?
         [Path.Combine(dir,"ExportSamples")]:ExportFinder.Folders(source);
+    List<string> HandoffFolders(Source source){
+        var items=SearchFolders(source);
+        if(chosenExports is string path&&ExportFinder.LocalFolder(path)&&!items.Contains(path,StringComparer.OrdinalIgnoreCase))items.Add(path);
+        return items;
+    }
 
     async Task BeginOperaHandoff(int index){
         if(guest||!wizardVisible||migrating||WaitingForOpera||index<0||index>=sources.Count)return;
@@ -32,7 +37,7 @@ internal sealed partial class Browser
         bool Valid()=>handoffStop==cancel&&!cancel.IsCancellationRequested&&IsLive&&!closing&&wizardVisible;
         HandoffStatus(T("Готовлю перенос паролей…","Preparing password transfer…"),true);
         try{
-            var folders=await Task.Run(()=>SearchFolders(source));
+            var folders=await Task.Run(()=>HandoffFolders(source));
             var before=await Task.Run(()=>ExportFinder.Find(folders).Where(x=>x.Passwords)
                 .Select(x=>(x.Path,x.Bytes,x.Modified)).ToHashSet());
             if(!Valid())return;
@@ -58,7 +63,7 @@ internal sealed partial class Browser
                 if(!Program.Test&&(!FocusedOrActive()||!Enabled))continue;
                 // Recheck the selected profile's save directory on return, even after a missed file event.
                 if(Interlocked.Exchange(ref changed,0)==0&&ticks++%6!=0)continue;
-                var incoming=await Task.Run(()=>ExportFinder.Find(SearchFolders(source))
+                var incoming=await Task.Run(()=>ExportFinder.Find(HandoffFolders(source))
                     .Where(x=>x.Passwords&&!before.Contains((x.Path,x.Bytes,x.Modified))&&
                         ExportFinder.BelongsTo(x,source)).ToList());
                 if(!Valid())return;
