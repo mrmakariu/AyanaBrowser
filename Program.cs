@@ -134,6 +134,7 @@ internal sealed class Model
     public bool? HasExtensions{get;set;}
     public Dictionary<string,string> ExtensionFolders{get;set;}=new();
     public Dictionary<string,string> Prefs{get;set;}=new();
+    public List<Link> Playlists{get;set;}=[];
     public List<Link> Marks{get;set;}=[];
     public List<Link> History{get;set;}=[];
     public List<Link> Closed{get;set;}=[];

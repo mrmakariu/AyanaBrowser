@@ -46,7 +46,7 @@ internal sealed partial class Browser:Form
         StartPosition=FormStartPosition.CenterScreen;
         if(!Program.Test && m.On("max",true)) WindowState=FormWindowState.Maximized;
         if(Program.Test) {StartPosition=FormStartPosition.Manual; Location=new(-25000,-25000);}
-        Controls.Add(ui);Controls.Add(tabCard);ui.KeyDown+=KeysDown;
+        Controls.Add(ui);Controls.Add(tabCard);SetupDivider();ui.KeyDown+=KeysDown;
         Shown+=async(_,_)=>{try{await Init();}catch(Exception e){Program.Error(e);Close();}};
         write.Tick+=(_,_)=>{write.Stop();Save();};
         idle.Tick+=(_,_)=>Hibernate();
@@ -78,6 +78,18 @@ internal sealed partial class Browser:Form
         if(cmd is "back" or "forward" or "new" or "reload" or "undo" or "next" or "prev")_=Command(cmd,"");
     }
     protected override void WndProc(ref Message msg){
+        // Alt release after a keyboard layout change must not activate a system menu.
+        if(msg.Msg==0x51&&IsLive&&ContainsFocus){
+            // Preserve the actual focused controller, including the second pane.
+            var focused=Controls.OfType<WebView2>().FirstOrDefault(w=>w.ContainsFocus);
+            base.WndProc(ref msg);
+            if(focused!=null)BeginInvoke(()=>{
+                if(IsLive&&Form.ActiveForm==this&&!focused.IsDisposed&&focused.Visible&&
+                    !Controls.OfType<WebView2>().Any(w=>w.ContainsFocus))focused.Focus();
+            });
+            return;
+        }
+        if(MenuActivation(msg)){msg.Result=IntPtr.Zero;return;}
         if(msg.Msg==0x83 && msg.WParam!=IntPtr.Zero && FormBorderStyle!=FormBorderStyle.None){
             if(IsZoomed(Handle)){
                 var rc=Screen.FromHandle(Handle).WorkingArea;
@@ -168,7 +180,7 @@ internal sealed partial class Browser:Form
         var a=Active;
         var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
         if(Text!=caption)Text=caption;
-        Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
@@ -187,7 +199,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
-        ResetPreviews();CloseExtensionView();
+        ResetPreviews();CloseExtensionView();StopMusic();CloseNotices();
         foreach(var turn in chatRequests.Values.ToArray())turn.Cancel();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
@@ -205,12 +217,16 @@ internal sealed partial class Browser:Form
     void LayoutViews(){
         if(!IsLive)return;
         var a=Active;var b=Other;
+        PlaceDivider(b!=null);LayoutMusic();
         foreach(var t in m.Tabs){
             if(t.View is not {} v)continue;
             bool show=!t.DownloadOnly&&(t==a||t==b)&&viewport.Width>0&&viewport.Height>0&&t.Error=="";
             if(show){
                 var rect=viewport;
-                if(b!=null){rect.Width=(rect.Width-4)/2;if(t==b)rect.X+=rect.Width+4;}
+                if(b!=null){
+                    if(t==b){rect.X+=LeftWidth+DividerWidth;rect.Width=Math.Max(1,viewport.Right-rect.Left);}
+                    else rect.Width=LeftWidth;
+                }
                 if(v.Bounds!=rect)v.Bounds=rect;
                 if(exiting.Remove(t)||!v.Visible){v.BringToFront();v.Visible=true;}
             }else if(v.Visible&&!exiting.ContainsKey(t))_=HideView(t);
@@ -252,12 +268,13 @@ internal sealed partial class Browser:Form
             var v=service;
             service=null;
             v??=await CreateView();
-            if(!IsLive||!m.Tabs.Contains(t)||t.Url==""){v.Dispose();return;}
+            if(!IsLive||(t!=musicPage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
             t.View=v;
             v.KeyDown+=KeysDown;v.ZoomFactor=t.Zoom;
             v.ZoomFactorChanged+=(_,_)=>{if(t.View==v){t.Zoom=v.ZoomFactor;State();Dirty();}};
             var c=v.CoreWebView2;
             c.Settings.IsWebMessageEnabled=false;
+            AttachNotifications(t,c);
             c.Settings.IsReputationCheckingRequired=true;
             c.Settings.AreHostObjectsAllowed=false;
             c.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords");
@@ -267,6 +284,12 @@ internal sealed partial class Browser:Form
             c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;SetMemory(t,CanSleep(t));State();}};
             c.NavigationStarting+=(_,e)=>{
                 if(t.View!=v)return;
+                if(t==musicPage&&!MusicSite(e.Uri)){
+                    e.Cancel=true;
+                    musicHint=T("Войдите на open.spotify.com в обычной вкладке и перезагрузите плеер.","Sign in at open.spotify.com in a tab and reload the player.");
+                    return;
+                }
+                if(t==musicPage)musicHint="";
                 if(StoreIntent(t,c,e))return;
                 if(!Addresses.Http(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
                 bool wasHidden=t.Error.Length!=0||t.DownloadOnly;
@@ -306,7 +329,7 @@ internal sealed partial class Browser:Form
                     await Task.Delay(320);
                 if(!IsLive||closing||t.View!=v||!t.CompleteNavigation(nav,ok,status,reason))return;
                 t.GoogleBlocked=GoogleChallenge(c.Source,status);
-                if(ok&&Addresses.Http(c.Source)){
+                if(ok&&t!=musicPage&&Addresses.Http(c.Source)){
                     m.Visits++;
                     t.Title=Short(c.DocumentTitle,180);
                     if(!guest&&!m.On("noHistory")){
@@ -395,16 +418,25 @@ internal sealed partial class Browser:Form
         State();Dirty();
         if(url!="")_=LoadPage(t,false);
     }
-    void Remove(Page t){
+    void Remove(Page t,bool park=false){
         HideTabCard();
+        if(t==musicPage){StopMusic();return;}
         if(!m.Tabs.Contains(t))return;
-        TabSound(false);
+        if(t.Playing&&m.On("backgroundMusic",true)&&PlayerUrl(t.Url)&&musicPage is {Playing:false})StopMusic();
+        park=musicPage==null&&t.Core!=null&&PlayerUrl(t.Url)&&(park||t.Playing&&m.On("backgroundMusic",true));
+        if(!park)TabSound(false);
         int i=m.Tabs.IndexOf(t);
-        if(Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
+        if(!park&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
         bool current=t.Id==m.Active;
         if(split==t.Id)split="";
         if(t==miniPage)SetMini(null);
-        ForgetPreview(t);t.Drop();m.Tabs.Remove(t);
+        ForgetPreview(t);
+        if(park){
+            musicPage=t;exiting.Remove(t);
+            SetMemory(t,false);
+            t.View!.Visible=false;t.View.ZoomFactor=.8;
+        }else t.Drop();
+        m.Tabs.Remove(t);
         var next=m.Tabs.Skip(i).FirstOrDefault(x=>x.Space==m.Space)??m.Tabs.LastOrDefault(x=>x.Space==m.Space);
         if(current){
             if(next==null){
@@ -417,6 +449,7 @@ internal sealed partial class Browser:Form
     string keepText="";
     string[] keepHosts=[];
     bool CanSleep(Page t){
+        if(t==musicPage||IsTelegram(t.Url)&&m.On("telegramAlerts",true)&&!guest)return false;
         if(t.View==null||t.Id==m.Active||t.Id==split||t==miniPage||t.Pin||t.Playing||t.Busy||transferTabs.ContainsValue(t.Id))return false;
         string sites=m.Get("keep");
         if(sites=="")return true;

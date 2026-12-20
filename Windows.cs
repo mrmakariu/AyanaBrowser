@@ -108,8 +108,9 @@ internal sealed partial class Browser
         stream.Position=0;return stream;
     }
     static readonly Lazy<SoundPlayer> up=new(()=>new(Chime(true))),down=new(()=>new(Chime(false)));
+    bool SoundEnabled(bool opening)=>m.On("tabSound",true)&&m.On(opening?"soundOpen":"soundClose",true);
     void TabSound(bool opening){
-        if(Program.Test||!m.On("tabSound",true))return;
+        if(Program.Test||!SoundEnabled(opening))return;
         try{(opening?up:down).Value.Play();}catch{}
     }
 }

@@ -16,10 +16,10 @@ function assistant(){
    ${btn(t('К переписке','Back to chat'),'chatSettings')}
   </div>
   <div id="conversation"><div id="transcript" role="log" aria-live="polite"></div>
-  <div id="composer">
+  <div id="controlHint" class="small" hidden>${t('Одна команда за раз. Например, «найди джаз», «вкладка 2», «открой example.org». Если команда незнакома, её текст получит модель.','One action per message. Try “search jazz”, “tab 2” or “open example.org”. Unrecognized commands go to the model.')}</div><div id="composer">
    <textarea rows="2" id="question" maxlength="8000" placeholder="${t('Написать Аяне…','Message Ayana…')}" aria-label="${t('Сообщение','Message')}"></textarea>
    <div class="line"><select id="mode" class="grow" aria-label="${t('Режим','Mode')}">
-    <option value="chat">${t('Чат','Chat')}</option><option value="summary">${t('Пересказ страницы','Page summary')}</option><option value="compare">${t('Сравнить страницы','Compare pages')}</option><option value="translate">${t('Перевести страницу','Translate page')}</option></select>
+    <option value="control">${t('Управление браузером','Browser control')}</option><option value="chat" selected>${t('Чат','Chat')}</option><option value="summary">${t('Пересказ страницы','Page summary')}</option><option value="compare">${t('Сравнить страницы','Compare pages')}</option><option value="translate">${t('Перевести страницу','Translate page')}</option></select>
     <button id="ask" class="primary" data-cmd="ask" disabled></button></div>
   </div>
   <button class="provider" data-cmd="chatSettings"></button></div>`
@@ -59,6 +59,7 @@ function syncChat(reset=false){
   $('#mode').value=drafts.get(id)?.mode||'chat'
   if($('#chatConfig').hidden)input.focus()
  }
+ $('#controlHint').hidden=$('#mode').value!=='control'
  if(reset||atEnd||busy)box.scrollTop=box.scrollHeight
  $('#ask').disabled=!chat
  $('#ask').textContent=busy?t('Остановить','Stop'):t('Отправить','Send')
@@ -75,7 +76,7 @@ function rememberDraft(){
  if(chats.active)drafts.set(chats.active,{text:$('#question').value,mode:$('#mode').value})
 }
 function chatPrefix(kind){
- return {summary:t('Кратко перескажи страницу.','Summarize the page.'),compare:t('Сравни две страницы.','Compare both pages.'),chat:''}[kind]
+ return {control:'',summary:t('Кратко перескажи страницу.','Summarize the page.'),compare:t('Сравни две страницы.','Compare both pages.'),chat:''}[kind]
 }
 function sendChat(){
  const id=chats.active
@@ -83,7 +84,7 @@ function sendChat(){
  if(currentChat()?.busy){post('chatStop',id);return}
  const input=$('#question'),kind=$('#mode').value
  if(kind==='translate'){show();post('translate');return}
- if(kind!=='chat'&&(!A.url||A.error||kind==='compare'&&!S.split)){
+ if((kind==='summary'||kind==='compare')&&(!A.url||A.error||kind==='compare'&&!S.split)){
   toast(kind==='compare'?t('Сначала разделите экран','Split screen first'):t('Откройте страницу','Open a page'));return
  }
  const prefix=chatPrefix(kind)
@@ -91,7 +92,7 @@ function sendChat(){
  if(prompt.length>8000){toast(t('Сократите сообщение до 8 000 символов','Shorten the message to 8,000 characters'));return}
  if(!prompt){input.focus();return}
  pendingChat=id
- drafts.delete(id);input.value='';$('#mode').value='chat'
+ drafts.delete(id);input.value='';$('#mode').value=kind==='control'?'control':'chat'
  post('ai',prompt,kind,{thread:id})
  input.focus()
 }
@@ -120,7 +121,7 @@ function chatCommand(cmd,v){
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='chatPicker')post('chatSwitch',e.target.value)
- if(e.target.id==='mode')rememberDraft()
+ if(e.target.id==='mode'){$('#controlHint').hidden=e.target.value!=='control';rememberDraft()}
 })
 document.addEventListener('input',e=>{if(e.target.id==='question')rememberDraft()})
 document.addEventListener('keydown',e=>{

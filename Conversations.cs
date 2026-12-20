@@ -82,7 +82,7 @@ internal sealed partial class Browser
         var left=16000;
         foreach(var turn in chat.Turns.AsEnumerable().Reverse()){
             if(turn.Endpoint!=endpoint)break;
-            if(turn.Answer=="")continue;
+            if(turn.Answer==""||turn.Mode=="control")continue;
             left-=turn.Question.Length+turn.Answer.Length;
             if(left<0||history.Count>=20)break;
             history.Insert(0,new("assistant",turn.Answer));
@@ -93,11 +93,11 @@ internal sealed partial class Browser
     async Task Chat(string question,string kind,string id=""){
         var chat=SelectedChat();
         question=Short(question.Trim(),8000);
-        if((id!=""&&id!=chat.Id)||kind is not ("chat" or "summary" or "compare")||
+        if((id!=""&&id!=chat.Id)||kind is not ("chat" or "summary" or "compare" or "control")||
             question==""||chatRequests.ContainsKey(chat.Id)){PublishChats(false);return;}
         var page=Active.Core;
         var other=Other?.Core;
-        if(kind!="chat"&&(page==null||Active.Error!=""||kind=="compare"&&other==null)){
+        if(kind is "summary" or "compare"&&(page==null||Active.Error!=""||kind=="compare"&&other==null)){
             Toast(kind=="compare"?T("Сначала разделите экран","Split screen first"):T("Откройте страницу","Open a page"),2);
             PublishChats(false);return;
         }
@@ -110,6 +110,10 @@ internal sealed partial class Browser
         chatRequests.Add(chat.Id,request);
         PublishChats();
         try{
+            if(kind=="control"){
+                turn.Answer=await BrowserAction(question,request.Token);
+                return;
+            }
             var prompt=question;
             if(kind!="chat"){
                 var excerpt=Short(await TextOf(page!),14000);

@@ -40,11 +40,17 @@ internal sealed partial class Browser
             await shell.ExecuteScriptAsync("!!"+selector)=="true","Toolbar button and manifest "+id);
         await shell.ExecuteScriptAsync(selector+".click()");
         await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Popup));
-        await Task.Delay(manual?300:1150);
         async Task<bool> Loaded(){
-            var core=extensionView!.CoreWebView2;
-            return !core.Settings.AreHostObjectsAllowed&&!core.Settings.IsWebMessageEnabled&&
-                await core.ExecuteScriptAsync("chrome.runtime.id==='"+id+"' && !!document.body && document.body.childElementCount>0")=="true";
+            // The navigation URL is set before Chromium commits the new document.
+            // Wait for this extension's own isolated context and a populated body.
+            for(int i=0;i<60;i++){
+                await Task.Delay(150);
+                if(extensionView?.Visible!=true)return false;
+                var panel=extensionView.CoreWebView2;
+                if(panel.Settings.AreHostObjectsAllowed||panel.Settings.IsWebMessageEnabled)return false;
+                if(await panel.ExecuteScriptAsync("window.chrome?.runtime?.id==='"+id+"' && document.readyState!=='loading' && !!document.body && document.body.childElementCount>0")=="true")return true;
+            }
+            return false;
         }
         Check(await Loaded()&&extensionView!.Left>=viewport.Right-1&&extensionView.Width>150,"Isolated extension panel "+id);
         if(manual){
@@ -60,7 +66,6 @@ internal sealed partial class Browser
         }
         await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=openOptions]').click()");
         await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Options));
-        await Task.Delay(manual?250:950);
         Check(await Loaded(),"Open extension settings "+id);
         await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=dismiss]').click()");
         await Until(()=>extensionView==null);
@@ -76,6 +81,8 @@ internal sealed partial class Browser
         }
         Check(!ShouldLoadExtensions()&&engine==null,"Empty profile needs no background site engine at startup");
         Check(await Is("[0,4,5,11,12,17,18,21,22,23].map(phase).join(',')==='night,night,morning,morning,day,day,evening,evening,night,night'"),"Local-time artwork boundaries including midnight");
+        // Keep real minute boundaries from overwriting the simulated dates in this test.
+        await shell.ExecuteScriptAsync("window.realClock=clock;clock=(n=new Date())=>{realClock(n);clearTimeout(sceneTimer);sceneTimer=sceneDue=0}");
         foreach(var (hour,key) in new[]{(7,"morning"),(14,"day"),(19,"evening"),(23,"night")}){
             await shell.ExecuteScriptAsync($"clock(new Date(2026,1,1,{hour},15));window.imageTest=new Image();imageTest.src=$('#hero').dataset.art");
             await Preview(key);
@@ -135,7 +142,7 @@ internal sealed partial class Browser
         for(int i=1;i<=10;i++){extra.Title="Burst "+i;State();}
         await Task.Delay(280);
         Check(await Is("testRenders===1&&testTab===$('.tab.active')&&S.tabs.at(-1).title==='Burst 10'"),"State bursts merged and unchanged tab DOM reused");
-        await shell.ExecuteScriptAsync("render=savedRender;delete window.testTab;delete window.savedRender;delete window.imageTest");
+        await shell.ExecuteScriptAsync("render=savedRender;clock=realClock;delete window.realClock;clock();delete window.testTab;delete window.savedRender;delete window.imageTest");
         m.Tabs.Remove(extra);State(true);await Task.Delay(200);
     }
     async Task TestConversations(){
@@ -273,6 +280,8 @@ internal sealed partial class Browser
         await Task.Delay(450);
         Check(File.ReadAllText(file)=="Ayana download test"&&Active.Url==original&&Active.View!.Visible&&!Active.Busy&&Active.Error=="",
             "Completed attachment preserves source document and does not show a connection failure");
+        Check(!view.IsDefaultDownloadDialogOpen&&await ui.CoreWebView2.ExecuteScriptAsync("panel==='downloads'")=="true",
+            "Download stays inside the current browser window without the native flyout");
         var originalPage=Active;
         New(FixtureUrl+"direct");
         string direct=Path.Combine(dir,"ayana-direct.txt");

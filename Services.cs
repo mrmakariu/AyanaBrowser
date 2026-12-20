@@ -53,6 +53,9 @@ internal sealed partial class Browser
     readonly Dictionary<string,string> transferTabs=[];
     DateTime lastUpdate;
     void Download(Page page,CoreWebView2 source,CoreWebView2DownloadStartingEventArgs e){
+        // The native download flyout can appear on the wrong screen after a move.
+        // Keep the transfer in WebView2, present progress in this window only.
+        e.Handled=true;
         var op=e.DownloadOperation;
         if(page.Core==source&&page.DownloadStarted(op.Uri,string.IsNullOrEmpty(source.Source)||source.Source=="about:blank")){
             if(!page.DownloadOnly&&Addresses.Http(source.Source))page.Url=source.Source;
@@ -76,6 +79,7 @@ internal sealed partial class Browser
             if(op.State==CoreWebView2DownloadState.Completed)Toast(T("Скачано · ","Downloaded · ")+Path.GetFileName(op.ResultFilePath),1);
             Jobs("jobs","");
         };
+        if(!page.DownloadOnly&&page==Active&&m.On("showDownloads",true))Panel("downloads");
         Jobs("jobs","");
     }
     void Jobs(string cmd,string v){

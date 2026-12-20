@@ -13,10 +13,10 @@ internal sealed partial class Browser
         ["Ctrl+K"]="palette",["Ctrl+Shift+A"]="tabs",["Ctrl+Shift+N"]="guest",["Ctrl+R"]="reload",
         ["F5"]="reload",["F11"]="full",["Alt+Left"]="back",["Alt+Right"]="forward",["Alt+Home"]="new",
         ["Alt+A"]="aya",["Alt+B"]="toggleRail",["Alt+P"]="pip",
-        ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="shot",["Ctrl+P"]="print"
+        ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="fullShot",["Ctrl+P"]="print"
     };
     void KeysDown(object? sender,KeyEventArgs e){
-        if(!IsLive)return;
+        if(!IsLive||e.KeyCode is Keys.Menu or Keys.ShiftKey or Keys.ControlKey)return;
         var key=(e.Control?"Ctrl+":"")+(e.Alt?"Alt+":"")+(e.Shift?"Shift+":"")+e.KeyCode;
         var cmd=m.Get("key."+key,Defaults.GetValueOrDefault(key,""));
         if(cmd=="none"){e.Handled=true;e.SuppressKeyPress=true;return;}
@@ -49,12 +49,18 @@ internal sealed partial class Browser
         }
         if(!IsLive)return;
         switch(cmd){
+            case "music":await MusicAction(k,v,Get("label"));return;
+            case "telegram":
+                var telegram=m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url));
+                if(telegram==null)New("https://web.telegram.org/a/");else SelectPage(telegram);
+                return;
             case "previewOff":HideTabCard();return;
             case "preview":
             case "layout":
                 int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
                 if(cmd=="preview"){await ShowTabCard(v,new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h")),k=="vertical");return;}
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
+                musicBox=j.TryGetProperty("mx",out _)?new Rectangle(Px("mx")+ui.Left,Px("my")+ui.Top,Px("mw"),Px("mh")):Rectangle.Empty;
                 viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
             case "extView":await OpenExtensionView(v,k=="options");return;
             case "extClose":CloseExtensionView();return;
@@ -62,6 +68,7 @@ internal sealed partial class Browser
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
                 m.Prefs[k]=v;
+                if(k=="telegramAlerts"&&!m.On(k,true))CloseNotices();
                 if(k=="tabPreview"&&!m.On(k,true))ResetPreviews();
                 if(k is "shield" or "hideAds")UpdateShield();
                 if(k=="gestures")gestures.Enabled=m.On(k);
@@ -143,6 +150,8 @@ internal sealed partial class Browser
             case "pin":t.Pin=!t.Pin;SetMemory(t,CanSleep(t));break;
             case "sleep":if(CanSleep(t))t.Drop();else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
             case "hibernate":Hibernate(true);return;
+            case "splitRatio":if(int.TryParse(v,out var ratio))SetSplitRatio(ratio);return;
+            case "splitBar":m.Prefs["splitBar"]=m.On("splitBar",true)?"0":"1";break;
             case "split":
                 if(a!=t&&a.Url!=""&&t.Url!=""){split=t.Id;await LoadPage(t,false);}
                 else split="";
@@ -232,6 +241,10 @@ internal sealed partial class Browser
                 if(Addresses.Http(a.Url))Send(new{kind="qr",data=Convert.ToBase64String(PngByteQRCodeHelper.GetQRCode(a.Url,QRCodeGenerator.ECCLevel.M,6))});return;
             case "reader":
                 if(c!=null)Send(new{kind="reader",title=a.Title,text=await TextOf(c)});return;
+            case "fullShot":await FullShot(a);return;
+            case "showShot":
+                if(File.Exists(lastShot))Process.Start("explorer.exe","/select,\""+lastShot+"\"");
+                return;
             case "print":c?.ShowPrintUI();return;
             case "pdf":case "shot":
                 if(c==null)return;
@@ -252,6 +265,7 @@ internal sealed partial class Browser
         State(true);Dirty();
     }
     async Task Clear(bool exiting){
+        StopMusic();CloseNotices();
         foreach(var t in m.Tabs)t.Drop();
         m.History.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
         var p=await Profile();

@@ -1,0 +1,95 @@
+'use strict'
+function quickApps(){
+ return (on('telegramBtn',true)?`<button data-cmd="telegram" aria-label="Telegram Web" title="Telegram Web">${logo({url:'https://telegram.org'})}</button>`:'')+
+  (on('spotifyBtn',true)?`<button data-panel="spotify" class="${panel==='spotify'?'sel':''}" aria-label="Spotify Web" title="Spotify Web">${logo({url:'https://spotify.com'})}</button>`:'')
+}
+function splitOptions(){
+ return toggle('splitBar',t('Строка адресов над страницами','Split address strip'),true)+
+  `<div class="ratioTools">${[33,50,67].map(n=>btn(n+' / '+(100-n),'splitRatio',n,'soft')).join('')}</div>`+
+  p(t('Потяните разделитель мышью. Двойной щелчок вернёт равную ширину.','Drag the divider. Double-click to restore equal widths.'))
+}
+function splitStyle(n){
+ const left=Math.round(Math.min(85,Math.max(15,n||50)))
+ $('#stage').style.setProperty('--divide','calc('+left+'% - '+(9*left/100)+'px)')
+}
+function workspaceOptions(){
+ return h(t('Звук вкладок','Tab sounds'))+
+  toggle('tabSound',t('Звуки вкладок','Enable tab sounds'),true)+
+  (on('tabSound',true)?toggle('soundOpen',t('Открытие вкладки','Opening a tab'),true)+toggle('soundClose',t('Закрытие вкладки','Closing a tab'),true):'')+
+  h(t('Боковая панель и загрузки','Sidebar and downloads'))+
+  toggle('spotifyBtn','Spotify Web',true)+toggle('telegramBtn','Telegram Web',true)+
+  toggle('backgroundMusic',t('Оставлять играющий Spotify Web в фоне при закрытии вкладки','Keep Spotify Web playing after tab close'),true)+
+  toggle('showDownloads',t('Открывать панель при скачивании','Show panel when downloading'),true)+
+  toggle('shotBtn',t('Кнопка снимка всей страницы','Full page screenshot button'),true)+
+  h(t('Разделение экрана','Split view'))+splitOptions()+h('Telegram Web')+
+  (S.guest?p(t('В гостевом окне уведомления отключены.','Guest notifications are disabled.')):
+   toggle('telegramAlerts',t('Уведомления на рабочем столе','Desktop notifications'),true)+
+   (on('telegramAlerts',true)?toggle('telegramText',t('Показывать имя и текст','Include name and text'),true)+
+    toggle('telegramSound',t('Дополнительный звук Windows','Extra Windows sound')):'')+
+   p(t('Разрешите уведомления в Telegram Web и оставьте вкладку открытой. Она не будет выгружаться, пока включены уведомления.','Allow notifications in Telegram Web and keep the tab open. It stays loaded while alerts are enabled.'))+pr('permissions'))
+}
+let player={},musicOpen=false,musicTimer=0
+function musicPanel(){
+ return `<section class="songBox">
+  <div class="line"><strong>${logo({url:'https://spotify.com'})} Spotify</strong><small class="grow">WEB PLAYER</small><button class="ico" data-cmd="musicRetry" title="${t('Перезагрузить','Reload')}">${ico('rotate-cw')}</button></div>
+  <div id="song"></div><div class="transport"></div></section>
+  <div class="line playerTools"><button class="soft grow" data-cmd="musicExpand"></button>
+   ${b('x','musicOff',t('Остановить и выгрузить плеер','Stop and unload player'))}</div>
+  <div id="musicHost" hidden></div><div id="musicSpace" hidden></div>
+  <section id="playlistBox">
+   <div id="musicHelp"></div>
+   <div class="line"><h3 class="grow">${t('Мои плейлисты','My playlists')}</h3>${b('plus','musicAdd',t('Закрепить плейлист','Pin playlist'))}</div>
+   <div id="musicForm" hidden>
+    ${field('playlistTitle',t('Название','Title'))+field('playlistUrl','https://open.spotify.com/playlist/…')+btn(t('Закрепить','Pin'),'musicSave')}
+   </div>
+   <div id="pinned"></div><div id="discover"></div>
+  </section>`
+}
+function musicCommand(key,value='',label=''){post('music',value,key,{label})}
+function paintMusic(){
+ if(panel!=='spotify'||!$('#song'))return
+ const x=player
+ const title=x.title||(x.busy?t('Загрузка…','Loading…'):t('Выберите музыку','Choose music'))
+ update('#song',`<strong class="cut" title="${esc(title)}">${esc(title)}</strong><span class="cut">${esc(x.artist||(x.playing?t('Сейчас играет','Now playing'):'Spotify Web'))}</span>`)
+ const skip=(next)=>`<button class="ico skip" data-cmd="musicStep" data-v="${next?'next':'previous'}" title="${next?t('Следующий трек','Next track'):t('Предыдущий трек','Previous track')}"><svg viewBox="0 0 24 24" fill="currentColor"><path transform="${next?'':'translate(24 0) scale(-1 1)'}" d="M5 5 16 12 5 19z M17 5h2v14h-2z"/></svg></button>`
+ update('.transport',skip(false)+b(x.playing?'pause':'play','musicStep',x.playing?t('Пауза','Pause'):t('Воспроизвести','Play'),'toggle','bigPlay')+skip(true))
+ update('[data-cmd=musicExpand]',musicOpen?t('Свернуть до пульта','Compact controls'):t('Открыть Spotify Web','Open Spotify Web'))
+ $('#musicHost').hidden=$('#musicSpace').hidden=!musicOpen
+ $('#playlistBox').hidden=musicOpen
+ $('#musicHost').textContent=x.hint|| (x.failed?t('Ошибка загрузки. Нажмите ↻ для повтора.','Could not load. Press ↻ to retry.'):x.host||'open.spotify.com')
+ const help=x.hint||(x.failed?t('Не удалось загрузить Spotify Web. Проверьте соединение и нажмите ↻.','Could not load Spotify Web. Check the connection and retry.'):!x.loaded?t('Плеер загружается по запросу.','Player loads on demand.'):!x.ready&&!x.playing?t('Откройте Spotify Web, войдите и запустите трек. Затем сверните плеер.','Open Spotify Web, sign in, play a track, then collapse the player.'):t('Закрытие панели не прерывает музыку.','Music continues when you close the panel.'))
+ update('#musicHelp',p(help))
+ const saved=x.pinned||[],discovered=(x.lists||[]).filter(y=>!saved.some(s=>s.url===y.url))
+ const item=(y,pinned)=>`<div class="line listTrack">${row('play',y.title,'musicPlaylist',y.url)}${pinned?b('x','musicRemove',t('Открепить','Unpin'),y.url):b('plus','musicPin',t('Закрепить','Pin'),y.url)}</div>`
+ update('#pinned',saved.map(y=>item(y,true)).join('')||p(t('Добавьте плейлист по ссылке через «+».','Use + to pin a playlist by URL.')))
+ update('#discover',discovered.length?h(t('Из веб-плеера','From the web player'))+discovered.map(y=>item(y,false)).join(''):'')
+}
+function expandMusic(expand){
+ musicOpen=expand
+ if(panel!=='spotify')return
+ $('#drawer').classList.toggle('musicWide',expand)
+ paintMusic();layout()
+}
+function startMusic(){
+ musicOpen=false;paintMusic()
+ musicCommand('open')
+ clearInterval(musicTimer)
+ musicTimer=setInterval(()=>{if(!document.hidden&&panel==='spotify')musicCommand('poll')},1700)
+}
+function handleMusic(cmd,v){
+ switch(cmd){
+ case 'musicExpand':if(!player.loaded)musicCommand('open');expandMusic(!musicOpen);break
+ case 'musicRetry':musicCommand('retry');break
+ case 'musicOff':musicCommand('off');player={};show();break
+ case 'musicAdd':$('#musicForm').hidden=!$('#musicForm').hidden;if(!$('#musicForm').hidden)$('#playlistUrl').focus();break
+ case 'musicSave':musicCommand('save',$('#playlistUrl').value.trim(),$('#playlistTitle').value.trim());break
+ case 'musicPin':musicCommand('save',v,player.lists?.find(y=>y.url===v)?.title||'');break
+ case 'musicRemove':musicCommand('remove',v);break
+ case 'musicStep':musicCommand(v);break
+ case 'musicPlaylist':musicCommand('playlist',v);break
+ }
+}
+function shotSaved(msg){
+ toast(t('Снимок в «Изображения / AyanaBrowser»','Saved to Pictures / AyanaBrowser')+(msg.scaled?t(' · уменьшен',' · scaled'):''),1)
+ $('#toast').insertAdjacentHTML('beforeend',b('folder','showShot',t('Показать в папке','Show in folder')))
+}

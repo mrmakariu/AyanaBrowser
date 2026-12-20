@@ -1,0 +1,164 @@
+using Microsoft.Web.WebView2.Core;
+using System.Text;
+using System.Text.Json;
+
+namespace Ayana;
+
+internal sealed partial class Browser
+{
+    const string TestList=PlayerHome+"playlist/0123456789ABCDEFGHIJKL";
+    const string TelegramFixture="https://web.telegram.org/a/";
+    static void WorkspaceRoutes(CoreWebView2 core){
+        if(!Program.Test)return;
+        foreach(var pattern in new[]{PlayerHome+"*","https://web.telegram.org/*"})
+            core.AddWebResourceRequestedFilter(pattern,CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested+=(_,e)=>{
+            var url=e.Request.Uri;
+            if(!PlayerUrl(url)&&!IsTelegram(url))return;
+            string html=IsTelegram(url)?"<!doctype html><title>Telegram fixture</title><article>Local test</article>":"""
+                <!doctype html><meta charset="utf-8"><title>Spotify test</title>
+                <span data-testid="context-item-link">Полярная звезда</span>
+                <span data-testid="context-item-info-artist">Аяна</span>
+                <button data-testid="control-button-skip-back" onclick="window.prev=true"></button>
+                <button data-testid="control-button-playpause" onclick="window.toggle=true"></button>
+                <button data-testid="control-button-skip-forward" onclick="window.next=true"></button>
+                <main><button data-testid="play-button" onclick="window.start=true"></button></main>
+                <a href="/playlist/0123456789ABCDEFGHIJKL">Вечерний джаз</a>
+                <a href="/playlist/abcdefghijklmnopqrstuv">Для работы</a>
+                """;
+            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html; charset=utf-8");
+        };
+    }
+    async Task TestWorkspace(){
+        var shell=ui.CoreWebView2;
+        async Task<bool> Is(string expression)=>await shell.ExecuteScriptAsync(expression)=="true";
+        async Task Preview(string key){
+            await Task.Delay(350);
+            using var png=File.Create(Path.Combine(AppContext.BaseDirectory,key+"-preview.png"));
+            await shell.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+        }
+        var original=Active;
+        New();await Task.Delay(300);var home=Active;
+        await shell.ExecuteScriptAsync("show()");await Task.Delay(250);
+        await shell.ExecuteScriptAsync("$('#url').focus();$('#url').value='abc';$('#url').setSelectionRange(3,3)");
+        await shell.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled","""{"enabled":true}""");
+        await shell.ExecuteScriptAsync("$('#url').setSelectionRange(3,3)");
+        await shell.ExecuteScriptAsync("$('#url').dispatchEvent(new KeyboardEvent('keydown',{key:'Alt',shiftKey:true,bubbles:true}));$('#url').blur();document.dispatchEvent(new KeyboardEvent('keyup',{key:'Alt',bubbles:true}))");
+        var menu=Message.Create(Handle,0x112,0xf100,0);
+        WndProc(ref menu);
+        await shell.CallDevToolsProtocolMethodAsync("Input.insertText",JsonSerializer.Serialize(new{text="тест"}));
+        Check(MenuActivation(menu)&&!MenuActivation(Message.Create(Handle,0x112,0xf100,32))&&
+            await Is("document.activeElement===$('#url')&&$('#url').value==='abcтест'"),"Alt menu activation suppressed and Cyrillic typing continues at the caret");
+        await shell.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled","""{"enabled":false}""");
+        await shell.ExecuteScriptAsync("$('#url').blur();show('controls')");
+        await Preview("preferences");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-pref=soundOpen]').click()");
+        await Until(()=>!SoundEnabled(true));Check(SoundEnabled(false),"Independent tab chimes");
+        m.Prefs["soundOpen"]="1";m.Prefs["soundClose"]="0";
+        Check(!SoundEnabled(false)&&SoundEnabled(true),"Opening sound can stay on without closing sound");
+        m.Prefs.Remove("soundClose");m.Prefs.Remove("soundOpen");State(true);
+        await shell.ExecuteScriptAsync("show('menu');document.querySelector('#body [data-v=spotify]').click()");
+        await Until(()=>musicPage?.Core!=null&&musicPage.Title=="Spotify test"&&!musicPage.Busy);
+        await MusicStatus();await Task.Delay(240);
+        Check(await Is("panel==='spotify'&&player.lists.length===2&&!!$('#rail [data-cmd=telegram]')&&!!$('#rail [data-panel=spotify]')")&&
+            !musicPage!.View!.Visible&&Active==home,"Spotify Web compact panel, two quick apps and playlist discovery");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=musicPin]').click()");
+        await Until(()=>m.Playlists.Count==1);
+        Check(m.Playlists[0].Url==TestList&&PlaylistUrl(TestList+"?si=123")==TestList&&PlaylistUrl("https://open.spotify.com.invalid/playlist/0123456789ABCDEFGHIJKL")=="","Playlist pinning and origin validation");
+        await Preview("spotify");
+        await shell.ExecuteScriptAsync("expandMusic(true)");
+        await Until(()=>musicPage!.View!.Visible);
+        var player=musicPage!.Core!;
+        Check(musicPage.View!.Bounds==musicBox&&musicBox.Left>=viewport.Right-1&&!player.Settings.IsWebMessageEnabled,"Expanded player is confined to the side pane without a privileged bridge");
+        await shell.ExecuteScriptAsync("expandMusic(false);document.querySelectorAll('[data-cmd=musicStep]').forEach(x=>x.click())");
+        await Task.Delay(350);
+        Check(await player.ExecuteScriptAsync("!!(window.next&&window.prev&&window.toggle)")=="true","Compact player controls reach the Web Player");
+        await MusicAction("playlist",TestList,"");
+        Check(await player.ExecuteScriptAsync("!!window.start")=="true"&&PlaylistUrl(player.Source)==TestList,"Choose playlist and start playback via the web page");
+        await shell.ExecuteScriptAsync("show()");
+        await Until(()=>!musicPage.View!.Visible);
+        Check(musicPage.Core==player&&!m.Tabs.Contains(musicPage)&&!CanSleep(musicPage),"Player survives closing the panel without a tab");
+        await MusicAction("off","","");
+        Check(musicPage==null,"Stop releases Spotify controller");
+        New(PlayerHome);await Until(()=>Active.Title=="Spotify test"&&!Active.Busy);
+        Active.Playing=true;var web=Active;Remove(web);
+        Check(musicPage==web&&web.View!=null&&!web.View.Visible&&!m.Tabs.Contains(web),"Closing a playing Web Player tab preserves its controller");
+        StopMusic();m.Playlists.Clear();SelectPage(home);
+        await TestTelegram();
+        New(FixtureUrl+"tall");await Until(()=>Active.Title=="Ayana web test"&&!Active.Busy);
+        var tall=Active;
+        await tall.Core!.ExecuteScriptAsync("document.body.style='margin:0;height:4200px;background:linear-gradient(to bottom,#ff0000,#0000ff)';window.scrollTo(0,1000)");
+        await Task.Delay(350);
+        await shell.ExecuteScriptAsync("document.querySelector('#addressTools [data-cmd=fullShot]').click()");
+        await Until(()=>File.Exists(lastShot),18000);
+        using(var screenshot=new Bitmap(lastShot)){
+            Check(screenshot.Height>=4190&&screenshot.GetPixel(screenshot.Width/2,10) is {R:>230,B:<15}&&screenshot.GetPixel(screenshot.Width/2,screenshot.Height-10) is {B:>230,R:<15}&&
+                await tall.Core.ExecuteScriptAsync("scrollY===1000")=="true","One-click PNG includes top and bottom of a 4200px page without changing scroll");
+        }
+        await TestAssistantControls();
+        New(FixtureUrl+"right");await Until(()=>Active.Title=="Ayana web test"&&!Active.Busy);
+        var right=Active;
+        await Command("split",tall.Id);await Task.Delay(350);
+        Check(divider.Visible&&divider.Left==right.View!.Right&&divider.Right==tall.View!.Left,"Draggable native divider fills the gap between web views");
+        await shell.ExecuteScriptAsync("document.querySelector('#splitbar [data-cmd=splitBar]').click()");
+        await Until(()=>!m.On("splitBar",true));await Task.Delay(160);
+        Check(await Is("$('#splitbar').hidden&&!!document.querySelector('#addressTools [data-cmd=splitBar]')")&&Other==tall,"Hide the split URL strip without leaving split view");
+        await Command("splitRatio","67");await Task.Delay(150);
+        Check(right.View!.Width>tall.View!.Width*1.9&&tall.View.Right==viewport.Right&&m.Get("splitRatio")=="67","Adjust split ratio while keeping both panes inside the stage");
+        await Command("swap","");
+        Check(Active==tall&&tall.View.Width>right.View.Width,"Swap reuses the saved split ratio");
+        SetSplitRatio(100);Check(splitRatio==85,"Divider leaves both sides accessible");
+        SetSplitRatio(50);await Command("splitBar","");await Command("split",Active.Id);
+        Check(!divider.Visible&&m.On("splitBar",true)&&Other==null,"Restore split strip and exit split mode");
+        SelectPage(original);Remove(tall);Remove(right);Remove(home);
+        await shell.ExecuteScriptAsync("show()");await Task.Delay(350);
+    }
+    async Task TestTelegram(){
+        var core=ui.CoreWebView2;
+        await core.ExecuteScriptAsync("run('telegram')");
+        await Until(()=>Active.Title=="Telegram fixture"&&!Active.Busy);
+        var tg=Active;int count=m.Tabs.Count;
+        var site=tg.Core!;
+        await core.ExecuteScriptAsync("run('telegram')");await Task.Delay(180);
+        Check(Active==tg&&m.Tabs.Count==count&&!CanSleep(tg)&&!IsTelegram("https://web.telegram.org.example.com/"),"Telegram shortcut reuses the right tab and protects it from sleeping");
+        await site.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Notifications,"https://web.telegram.org",CoreWebView2PermissionState.Allow);
+        await site.ExecuteScriptAsync("window.n=new Notification('Тест',{body:'Сообщение',tag:'test',silent:true});n.onclick=()=>window.activated=true");
+        await Until(()=>notices.Count==1,5000);
+        Check(notices[0].Controls.OfType<Label>().Any(l=>l.Text=="Сообщение"),"WebView2 notification produces desktop banner");
+        New();var blank=Active;
+        notices[0].OpenChat();await Task.Delay(300);
+        Check(Active==tg&&notices.Count==0&&await site.ExecuteScriptAsync("window.activated===true")=="true","Notification click activates Telegram and reports click to the site");
+        Remove(blank);m.Prefs["telegramText"]="0";
+        await site.ExecuteScriptAsync("window.n2=new Notification('Тест',{body:'Секрет',tag:'second',silent:true})");
+        await Until(()=>notices.Count==1,5000);
+        Check(notices[0].Controls.OfType<Label>().All(l=>l.Text!="Секрет"&&l.Text!="Тест"),"Private notification hides sender and body");
+        await site.ExecuteScriptAsync("n2.close()");await Until(()=>notices.Count==0,3500);
+        m.Prefs.Remove("telegramText");
+        await site.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Notifications,"https://web.telegram.org",CoreWebView2PermissionState.Default);
+        Remove(tg);
+    }
+    async Task TestAssistantControls(){
+        var core=ui.CoreWebView2;
+        await core.ExecuteScriptAsync("show('aya')");await Task.Delay(240);
+        await core.ExecuteScriptAsync("$('#mode').value='control';$('#question').value='выключи звук';$('#ask').click()");
+        await Until(()=>Active.Muted,4000);
+        Check(SelectedChat().Turns.Last().Mode=="control","Explicit assistant mode executes local commands without a model");
+        await Chat("включи звук","control");Check(!Active.Muted,"Assistant can unmute a tab");
+        bool clean=false;
+        fixtureChat=(messages,cancel)=>{
+            clean=messages.Count==2&&messages[0].Content==ControlPrompt;
+            return Task.FromResult("""{"action":"zoomIn"}""");
+        };
+        var before=Active.Zoom;
+        await Chat("Сделай покрупнее","control");
+        Check(clean&&Active.View!.ZoomFactor>before,"AI chooses an allowed action with no page or conversation data");
+        await Command("zoom","0");
+        var tab=Active;
+        fixtureChat=(_,_)=>Task.FromResult("""{"action":"open","value":"https://unexpected.example.org/"}""");
+        await Chat("привет","control");Check(tab==Active,"Model cannot inject a destination absent from the message");
+        fixtureChat=(_,_)=>Task.FromResult("""{"action":"exit"}""");
+        await Chat("выйди","control");Check(IsLive&&SelectedChat().Turns.Last().Answer.Contains("не выполнена"),"Unknown commands have no general dispatcher access");
+        fixtureChat=null;
+        await core.ExecuteScriptAsync("show()");
+    }
+}
