@@ -80,6 +80,13 @@ internal static class ExportFinder
                    f.Length==item.Bytes&&f.LastWriteTimeUtc==item.Modified;
         }catch{return false;}
     }
+    internal static bool BelongsTo(ExportCandidate file,Source source){
+        var name=Path.GetFileNameWithoutExtension(file.Path).ToLowerInvariant();
+        var known=new[]{"opera","chrome","edge","firefox","brave","vivaldi","chromium","yandex"};
+        var brand=known.FirstOrDefault(b=>name.Contains(b,StringComparison.Ordinal));
+        return brand==null||source.Name.StartsWith(brand,StringComparison.OrdinalIgnoreCase)||
+            brand=="yandex"&&source.Name.StartsWith("Яндекс");
+    }
     internal static string? OperaExe(){
         foreach(var (location,folder) in new[]{
             (Environment.SpecialFolder.LocalApplicationData,@"Programs\Opera GX"),
@@ -100,19 +107,21 @@ internal sealed partial class Browser
     int searchSerial;
     internal static string DisplayPath(string path)=>Path.GetFileName(path)+"  ·  "+Path.GetFileName(Path.GetDirectoryName(path));
     async Task FindExports(string index){
-        if(guest)return;
         int serial=++searchSerial;
         var source=int.TryParse(index,out int i)&&i>=0&&i<sources.Count?sources[i]:sources.FirstOrDefault(x=>x.Name.StartsWith("Opera GX"));
-        var folders=Program.Test?new List<string>{Path.Combine(dir,"ExportSamples")}:await Task.Run(()=>ExportFinder.Folders(source));
-        var entries=await Task.Run(()=>ExportFinder.Find(folders));
+        var folders=guest?new List<string>():await Task.Run(()=>SearchFolders(source));
+        var entries=await Task.Run(()=>ExportFinder.Find(folders).Where(x=>source==null||ExportFinder.BelongsTo(x,source)).ToList());
+        var available=source==null?default:await Task.Run(()=>Transfer.Inventory(source));
         if(serial!=searchSerial||!IsLive||closing)return;
         for(int n=0;n<entries.Count;n++){
             var hit=entries[n];
             var prior=candidates.FirstOrDefault(x=>x.Path==hit.Path&&x.Bytes==hit.Bytes&&x.Modified==hit.Modified);
             if(prior!=null)entries[n]=prior;
         }
-        candidates=entries;
-        Send(new{kind="exports",opera=ExportFinder.OperaExe()!=null,hasVault=File.Exists(VaultPath),
+        candidates=entries;candidatesSource=source;
+        var opera=!guest&&source?.Name.StartsWith("Opera GX · ")==true&&(Program.Test||ExportFinder.OperaExe()!=null);
+        Send(new{kind="exports",source=index,opera,hasVault=!guest&&File.Exists(VaultPath),
+            available=new{available.Marks,available.History,available.Prefs,available.Bookmarks,available.Tiles},
             folders=folders.Select(f=>Path.GetFileName(f)),items=entries.Select(x=>new{x.Id,x.Passwords,
             label=DisplayPath(x.Path),date=x.Modified.ToLocalTime().ToString("dd.MM.yyyy HH:mm")})});
     }
@@ -124,31 +133,21 @@ internal sealed partial class Browser
         Send(new{kind="fileResult",text,failure,hasVault=File.Exists(VaultPath)});
         Toast(text,failure?3:1);
     }
-    async Task SensitiveImport(bool passwords,string? selected=null){
-        if(guest||migrating)return;
-        ExportCandidate? item=null;
-        if(selected!=null){
-            item=candidates.SingleOrDefault(x=>x.Id==selected);
-            if(item==null){ImportStatus(T("Повторите поиск файлов.","Refresh the file list."),true);return;}
-            passwords=item.Passwords;
-        }
+    async Task SensitiveImport(bool passwords){
+        if(guest||migrating||WaitingForOpera)return;
         string path;
-        if(item==null){
+        {
             using var picker=new OpenFileDialog{Title=passwords?T("Выберите экспорт паролей","Select exported passwords"):T("Выберите экспорт cookies","Select exported cookies"),
                 Filter=passwords?"CSV|*.csv":"JSON|*.json",InitialDirectory=ExportFinder.Downloads(),RestoreDirectory=true,
                 AddToRecent=false};
             if(picker.ShowDialog(this)!=DialogResult.OK)return;
             path=picker.FileName;
-        }else path=item.Path;
+        }
         string details=passwords?T("Логины и пароли сохранятся в хранилище этого профиля. Вы сможете выбрать нужный аккаунт и скопировать пароль. Дубликаты пропускаются.",
             "Logins and passwords will be saved in this profile’s vault. Select an account to copy its password. Duplicates are skipped."):
             T("Используйте только свой экспорт. Совпадающие cookies будут заменены. Некоторые сайты могут попросить войти заново.",
             "Only use your own export. Matching cookies will be replaced. Some sites may require a new sign-in.");
         if(!Confirm(path+"\n\n"+details,passwords?T("Импортировать аккаунты?","Import accounts?"):T("Импортировать cookies?","Import cookies?"),T("Импортировать","Import")))return;
-        if(item!=null&&!ExportFinder.Unchanged(item)){
-            ImportStatus(T("Файл перемещён или изменился. Обновите список и выберите его заново.","File changed or moved. Refresh the list and choose it again."),true);
-            return;
-        }
         migrating=true;
         try{
             if(new FileInfo(path).Length is <=0 or >32_000_000)throw new InvalidDataException();

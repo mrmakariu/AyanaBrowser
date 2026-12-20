@@ -161,6 +161,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
+        CancelHandoff();
         sponsorRequest?.Cancel();
         foreach(var page in m.Tabs)page.Translation?.Cancel();
         idle.Stop();write.Stop();

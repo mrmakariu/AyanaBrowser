@@ -70,7 +70,7 @@ internal sealed partial class Browser
                 if(m.Tabs.Find(x=>x.Id==k) is Page g)g.Group=Short(v,32);break;
             case "fault":if(Program.Test)Program.Report("JS ERROR "+v);return;
             case "ai":await Chat(v,k);return;
-            case "migrate":await Migrate(v,Get("marks")=="True",Get("history")=="True",Get("prefs")=="True");return;
+            case "migrate":await Migrate(v,Get("marks")=="True",Get("history")=="True",Get("prefs")=="True",Get("logins"),Get("sessions"));return;
             default:await Command(cmd,v);return;
         }
         State(true);Dirty();
@@ -169,12 +169,12 @@ internal sealed partial class Browser
                 }
                 Profiles();return;
             case "backup":case "restoreBackup":case "export":case "html":await Files(cmd);break;
-            case "sources":Sources();return;
+            case "sources":wizardVisible=true;Sources();return;
+            case "leaveWizard":wizardVisible=false;CancelHandoff();searchSerial++;candidates.Clear();return;
+            case "cancelHandoff":CancelHandoff();return;
             case "importPasswords":case "importCookies":await SensitiveImport(cmd=="importPasswords");return;
             case "vault":Vault(v=="current");return;
             case "findExports":await FindExports(v);return;
-            case "chooseExport":await SensitiveImport(false,v);return;
-            case "openOpera":OpenOpera();return;
             case "chooseDefault":DefaultBrowser.Choose();return;
             case "later":snooze=true;State();return;
             case "updates":await Updates(false);return;

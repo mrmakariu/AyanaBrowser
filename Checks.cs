@@ -28,6 +28,8 @@ internal sealed partial class Browser
         var inspect=Environment.GetEnvironmentVariable("AYANA_TEST_BOOKMARKS");
         if(!string.IsNullOrEmpty(inspect)){
             tiles.Clear();art.Clear();
+            var fixtureProfile=Transfer.Detect().FirstOrDefault(x=>Path.Combine(x.Path,"Bookmarks").Equals(inspect,StringComparison.OrdinalIgnoreCase));
+            Check(fixtureProfile!=null&&Transfer.Inventory(fixtureProfile).Tiles>0,"Installed Opera profile auto-discovery and Speed Dial availability");
             var links=Transfer.Chromium(inspect,tiles,art);
             var isolated=new Model();
             Transfer.SpeedDial(isolated,tiles,art);
@@ -102,7 +104,7 @@ internal sealed partial class Browser
         var path=Path.Combine(sample,"Пароли Opera GX (1).csv");
         File.WriteAllText(path,"url,username,password\r\nhttps://file.example/,sample,synthetic\r\n");
         File.WriteAllText(Path.Combine(sample,"Opera GX Passwords.csv"),"csv");
-        File.WriteAllText(Path.Combine(sample,"cookies-2026.json"),"[]");
+        File.WriteAllText(Path.Combine(sample,"cookies-2026.json"),"""[{"domain":"test.ayana.invalid","name":"wizard","value":"checked","secure":true,"httpOnly":true}]""");
         File.WriteAllText(Path.Combine(sample,"work.csv"),"ignored");
         File.WriteAllText(Path.Combine(sample,"passwords.csv.exe"),"ignored");
         File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(sample,"nested")).FullName,"Passwords.csv"),"ignored");
@@ -113,10 +115,16 @@ internal sealed partial class Browser
         File.AppendAllText(path,"\r\n");
         Check(!ExportFinder.Unchanged(old),"A changed export requires a new selection");
         var shell=ui.CoreWebView2;
-        await shell.ExecuteScriptAsync("dialog.sources=['Opera GX · Default'];panel='sources';document.querySelector('#drawer').hidden=false;drawPanel(true);scanExports()");
+        string root=Path.Combine(dir,"Opera GX Stable");
+        var side=Directory.CreateDirectory(Path.Combine(root,"_side_profiles","Test","Default")).FullName;
+        File.WriteAllText(Path.Combine(side,"Preferences"),"{}");
+        sources=Transfer.Profiles("Opera GX",root).OrderByDescending(x=>x.Name=="Opera GX · Default").ToList();
+        Check(sources.Count==2&&Transfer.Inventory(sources[0]).Bookmarks==1&&Transfer.Inventory(sources[1]).Prefs,"Primary Opera profile and separate preferences-only GX profile detected");
+        await shell.ExecuteScriptAsync("show('sources')");
         await Until(()=>candidates.Count==3,10000);
         await Task.Delay(350);
-        Check(await shell.ExecuteScriptAsync("document.querySelectorAll('#exports .match').length===3 && !document.querySelector('#exports').innerText.includes('synthetic')")=="true","Automatic export search displays metadata only");
+        Check(await shell.ExecuteScriptAsync("document.querySelectorAll('#iAccountsFile option').length===4 && !!document.querySelector('#iSessionsFile') && !document.querySelector('#exports').innerText.includes('synthetic')")=="true","Unified wizard detects both export types without exposing secrets");
+        Check(await shell.ExecuteScriptAsync("!document.querySelector('#iAccountsFile').value")=="true","Multiple matching exports are not selected automatically");
         using(var png=File.Create(Path.Combine(AppContext.BaseDirectory,"finder-preview.png")))await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
         int answered=0;
         using var driver=new System.Windows.Forms.Timer{Interval=100};
@@ -128,8 +136,11 @@ internal sealed partial class Browser
             answered++;button.PerformClick();
         };
         driver.Start();
-        await SensitiveImport(false,candidates.First(x=>x.Path==path).Id);
-        Check(ReadVault().Any(x=>x.Site=="https://file.example")&&answered==1,"Selected export is confirmed and added to the test vault");
+        var match=candidates.First(x=>x.Path==path).Id;
+        await shell.ExecuteScriptAsync("document.querySelector('#iAccountsFile').value='"+match+"';document.querySelector('#iAccounts').click();document.querySelector('#iSessions').click();document.querySelector('[data-cmd=migrate]').click()");
+        await Until(()=>answered>0&&!migrating,15000);
+        Check(ReadVault().Any(x=>x.Site=="https://file.example")&&answered==1&&m.Marks.Count>0,"One wizard imports bookmarks and confirmed login export together");
+        Check((await Active.Core!.CookieManager.GetCookiesAsync(FixtureUrl)).Any(x=>x.Name=="wizard"&&x.IsHttpOnly),"Session export imported into the selected WebView2 profile");
         await shell.ExecuteScriptAsync("show()");
         var site=Active.Core!;
         var dialogResult=await site.ExecuteScriptAsync("confirm('Fixture decision')").WaitAsync(TimeSpan.FromSeconds(10));
@@ -139,11 +150,35 @@ internal sealed partial class Browser
         Check(dialogResult=="true"&&inputResult=="\"example\""&&answered==4,"Website confirm, prompt and alert return via native Ayana dialogs");
         New();
         await Task.Delay(250);
-        await shell.ExecuteScriptAsync("document.querySelector('#toast').hidden=true;dialog.sources=['Opera GX · Default'];panel='sources';document.querySelector('#drawer').hidden=false;exportsInfo={folders:['Downloads','Desktop','Documents'],items:[],opera:true};drawPanel(true);layout()");
+        foreach(var f in found)File.Move(f.Path,f.Path+".fixture");
+        File.WriteAllText(Path.Combine(root,"Default","Preferences"),"""{"session":{"restore_on_startup":1}}""");
+        m.Note="";State(true);
+        await shell.ExecuteScriptAsync("document.querySelector('#toast').hidden=true;show('sources')");
+        await Until(()=>wizardVisible&&candidates.Count==0&&candidatesSource==sources[0],10000);
         await Task.Delay(450);
+        await shell.ExecuteScriptAsync("document.querySelector('#iMarks').click();document.querySelector('#iAccounts').click()");
+        await Task.Delay(100);
         using(var png=File.Create(Path.Combine(AppContext.BaseDirectory,"import-preview.png")))await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
-        Check(await shell.ExecuteScriptAsync("!!document.querySelector('.operaSteps [data-cmd=openOpera]')")=="true","Instructions when no CSV is available");
+        Check(await shell.ExecuteScriptAsync("!document.querySelector('#iAccounts').disabled && document.querySelector('#iSessions').disabled && !document.querySelector('#iAccountsFile')")=="true","Opera handoff available and unsupported direct session import disabled");
+        driver.Start();
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=migrate]').click()");
+        await Until(()=>WaitingForOpera,8000);await Task.Delay(1100);
+        File.WriteAllText(Path.Combine(sample,"Chrome Passwords.csv"),"url,username,password\r\nhttps://ignored.example/,test,ignored\r\n");
+        await Task.Delay(1400);
+        Check(WaitingForOpera&&answered==4,"Other browser export ignored during Opera transfer");
+        File.WriteAllText(Path.Combine(sample,"Opera GX Passwords (3).csv"),"url,username,password\r\nhttps://fresh.example/,new,synthetic\r\n");
+        await Until(()=>answered==5&&!WaitingForOpera,16000);
+        Check(ReadVault().Any(x=>x.Site=="https://fresh.example")&&ReadVault().All(x=>x.Site!="https://ignored.example"),"New Opera export discovered and imported after approval without a file picker");
+        driver.Stop();
         await shell.ExecuteScriptAsync("show()");
+        await Until(()=>!wizardVisible);
+        await shell.ExecuteScriptAsync("show('sources')");
+        await Until(()=>wizardVisible&&candidates.Count==1,10000);
+        _=BeginOperaHandoff(0);
+        await Until(()=>WaitingForOpera);
+        await shell.ExecuteScriptAsync("show()");
+        await Until(()=>!WaitingForOpera);
+        Check(!wizardVisible,"Closing wizard cancels file monitoring");
     }
     async Task TestConnections(){
         var version=await Versions.Check();

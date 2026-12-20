@@ -61,7 +61,10 @@ internal sealed partial class Browser
         var before=ReadFixture();
         sources=[new("Opera GX · Default",fixture,false)];
         var shell=ui.CoreWebView2;
-        await shell.ExecuteScriptAsync("panel='sources';dialog.sources=['Opera GX · Default'];drawPanel();document.querySelector('#iHistory').checked=true;document.querySelector('[data-cmd=migrate]').click()");
+        await shell.ExecuteScriptAsync("show('sources')");
+        await Until(()=>candidatesSource==sources[0],10000);
+        await Task.Delay(250);
+        await shell.ExecuteScriptAsync("document.querySelector('#iHistory').checked=true;document.querySelector('[data-cmd=migrate]').click()");
         await Until(()=>!migrating&&m.History.Count==1);
         await Task.Delay(150);
         Check(m.Marks.Single().Url=="https://bookmark.test/"&&m.History.Single().Url=="https://visited.test/","Wizard imports both bookmarks and history with an exclusive lock");

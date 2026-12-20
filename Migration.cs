@@ -20,18 +20,54 @@ internal static partial class Transfer
             ["Opera"]=Path.Combine(roaming,@"Opera Software\Opera Stable"),["Opera GX"]=Path.Combine(roaming,@"Opera Software\Opera GX Stable"),
             ["Firefox"]=Path.Combine(roaming,@"Mozilla\Firefox\Profiles")
         };
-        foreach(var (name,relative) in paths){
-            var root=Path.Combine(local,relative);
-            if(!Directory.Exists(root))continue;
-            try{
-                foreach(var dir in Directory.GetDirectories(root).Prepend(root)){
-                    bool f=name=="Firefox";
-                    if(File.Exists(Path.Combine(dir,f?"places.sqlite":"Bookmarks"))||(!f&&File.Exists(Path.Combine(dir,"History"))))
-                        found.Add(new(name+" · "+Path.GetFileName(dir),dir,f));
-                }
-            }catch(UnauthorizedAccessException){}
-        }
+        foreach(var (name,relative) in paths)found.AddRange(Profiles(name,Path.Combine(local,relative)));
         return found;
+    }
+    internal static IEnumerable<Source> Profiles(string name,string root){
+        if(!Directory.Exists(root))yield break;
+        static string[] Children(string path){
+            try{return Directory.Exists(path)?Directory.GetDirectories(path):[];}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){return [];}
+        }
+        bool opera=name is "Opera" or "Opera GX";
+        bool firefox=name=="Firefox";
+        var dirs=new List<string>{root};
+        dirs.AddRange(Children(root));
+        if(opera){
+            foreach(var child in Children(Path.Combine(root,"_side_profiles"))){
+                dirs.Add(child);dirs.Add(Path.Combine(child,"Default"));
+            }
+        }
+        foreach(var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase)){
+            var folder=Path.GetFileName(dir);
+            if(!Directory.Exists(dir)||folder is "System Profile" or "Guest Profile")continue;
+            if(firefox?!File.Exists(Path.Combine(dir,"places.sqlite")):
+               !File.Exists(Path.Combine(dir,"Bookmarks"))&&!File.Exists(Path.Combine(dir,"History"))&&
+               !File.Exists(Path.Combine(dir,"Preferences")))continue;
+            string label=dir==root?"Default":dir.StartsWith(Path.Combine(root,"_side_profiles")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
+                ?"GX · "+Path.GetFileName(folder=="Default"?Path.GetDirectoryName(dir):dir):folder;
+            if(dir==root&&Directory.Exists(Path.Combine(root,"Default")))label=folder;
+            yield return new(name+" · "+label,dir,firefox);
+        }
+    }
+    internal static (bool Marks,bool History,bool Prefs,int? Bookmarks,int? Tiles) Inventory(Source src){
+        bool Has(string file)=>File.Exists(Path.Combine(src.Path,file));
+        var marks=Has(src.Firefox?"places.sqlite":"Bookmarks");
+        var history=Has(src.Firefox?"places.sqlite":"History");
+        var prefs=!src.Firefox&&Has("Preferences");
+        int? count=null,tiles=null;
+        if(marks&&!src.Firefox){
+            try{
+                var file=new FileInfo(Path.Combine(src.Path,"Bookmarks"));
+                if(file.Length<=16_000_000){
+                    List<Link> quick=[];
+                    var links=Chromium(file.FullName,quick);
+                    count=links.Select(x=>x.Url).Distinct().Count();
+                    tiles=quick.Select(x=>x.Url).Distinct().Count();
+                }
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException){}
+        }
+        return (marks,history,prefs,count,tiles);
     }
     internal static List<Link> Html(string content){
         using var doc=new HtmlParser().ParseDocument(content);
@@ -131,12 +167,19 @@ internal sealed partial class Browser
     List<Source> sources=[];
     bool migrating;
     void Sources(){
-        sources=Transfer.Detect().OrderByDescending(x=>x.Name=="Opera GX · Default").ThenByDescending(x=>x.Name.StartsWith("Opera GX")).ToList();Send(new{kind="sources",items=sources.Select(x=>x.Name)});
+        CancelHandoff();
+        candidates.Clear();searchSerial++;
+        if(!Program.Test)sources=Transfer.Detect().OrderByDescending(x=>x.Name=="Opera GX · Default").ThenByDescending(x=>x.Name.StartsWith("Opera GX")).ToList();
+        Send(new{kind="sources",items=sources.Select(x=>x.Name)});
     }
-    async Task Migrate(string index,bool marks,bool history,bool prefs=false){
-        if(migrating||(!marks&&!history&&!prefs)||!int.TryParse(index,out int i)||i<0||i>=sources.Count)return;
+    async Task Migrate(string index,bool marks,bool history,bool prefs=false,string logins="",string sessions=""){
+        if(guest){logins=sessions="";}
+        if(migrating||WaitingForOpera||(!marks&&!history&&!prefs&&logins==""&&sessions=="")||!int.TryParse(index,out int i)||i<0||i>=sources.Count)return;
         migrating=true;
         var src=sources[i];var f=src.Firefox;
+        var requested=candidates.Where(x=>x.Id==(x.Passwords?logins:sessions)).ToList();
+        var handoff=logins=="opera"&&src.Name.StartsWith("Opera GX · ")&&!guest;
+        int expected=(logins!=""&&!handoff?1:0)+(sessions!=""?1:0);
         var db=Path.Combine(src.Path,f?"places.sqlite":"History");
         var book=Path.Combine(src.Path,"Bookmarks");
         var report=new List<string>();
@@ -189,15 +232,22 @@ internal sealed partial class Browser
                 Send(new{kind="progress",value=55,busy=true,text=T("Читаю историю…","Reading history…")});
                 await Read(false);
             }
+            if(expected>0&&IsLive&&!closing){
+                if(requested.Count!=expected||candidatesSource!=src){
+                    failed=true;report.Add(T("Список источников изменился. Повторите поиск.","Sources changed. Scan again."));
+                }else if(!await ImportSelected(requested,report))failed=true;
+            }
         }finally{
             migrating=false;
             if(IsLive&&!closing){
                 var text=string.Join("\n",report);
+                if(text==""&&handoff)text=T("Подключаю Opera GX…","Connecting to Opera GX…");
                 Send(new{kind="progress",value=failed?0:100,busy=false,text=src.Name+"\n"+text,failed});
                 State(true);
-                Toast(text,failed?3:1);
+                if(text.Length>0)Toast(text,failed?3:1);
             }
         }
+        if(handoff&&IsLive&&!closing&&wizardVisible)await BeginOperaHandoff(i);
     }
     async Task Files(string cmd){
         bool backup=cmd=="backup"||cmd=="restoreBackup";
