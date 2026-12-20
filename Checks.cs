@@ -479,6 +479,57 @@ internal sealed partial class Browser
         await Until(()=>!wizardVisible);
         Check(chosenExports==null&&candidates.Count==0,"Closing wizard releases chosen folder and matches");
     }
+    async Task CheckEditor(){
+        var shell=ui.CoreWebView2;
+        await Extensions("extensions","");
+        await Task.Delay(250);
+        var listing=Active;
+        string click="document.querySelector('.extBtn[data-v=\""+CookieEditorId+"\"]').click()";
+        New();
+        await Task.Delay(250);
+        await shell.ExecuteScriptAsync(click);
+        await Task.Delay(550);
+        Check(extensionView==null&&await shell.ExecuteScriptAsync("!panel && document.querySelector('#toast').innerText.includes('Cookie-Editor')")=="true",
+            "Cookie-Editor explains when the tab has no site");
+        Navigate(FixtureUrl+"one");
+        await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+        var first=Active;
+        New(EditorFixture+"two");
+        await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+        var second=Active;
+        async Task OpenSite(Page page){
+            SelectPage(page);await Task.Delay(250);
+            await shell.ExecuteScriptAsync(click);
+            await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.Contains("cookie-list.html"));
+            var panel=extensionView!.CoreWebView2;
+            await panel.ExecuteScriptAsync("""
+              window.ayanaQueryTest={};
+              chrome.tabs.query({active:true,currentWindow:true},items=>ayanaQueryTest.callback=items[0]?.url);
+              chrome.tabs.query({active:true,currentWindow:true}).then(items=>ayanaQueryTest.promise=items[0]?.url);
+              chrome.permissions.getAll().then(p=>ayanaQueryTest.origins=p.origins.length);
+              """);
+            for(int i=0;i<55;i++){
+                if(await panel.ExecuteScriptAsync("!!document.querySelector('#request-permission')")=="true")break;
+                await Task.Delay(120);
+            }
+            var expected=JsonSerializer.Serialize(page.Url);
+            Check(await panel.ExecuteScriptAsync("ayanaQueryTest.callback==="+expected+" && ayanaQueryTest.promise==="+expected)=="true"&&
+                await shell.ExecuteScriptAsync("document.querySelector('#panelHead').innerText.includes('"+ShieldHost(page.Url)+"')")=="true",
+                "Cookie-Editor selects the intended website in both forms of tabs.query");
+            Check(await panel.ExecuteScriptAsync("ayanaQueryTest.origins===0 && !!document.querySelector('#request-permission') && !document.querySelector('#permission-impossible')")=="true"&&
+                !panel.Settings.IsWebMessageEnabled&&!panel.Settings.AreHostObjectsAllowed,
+                "Cookie-Editor requests site permission with no automatic grants or host bridge");
+        }
+        await OpenSite(first);
+        SelectPage(second);await Task.Delay(250);
+        Check(extensionView==null&&editorPage==null,"Changing tabs closes Cookie-Editor for the old site");
+        await OpenSite(second);
+        Navigate(EditorFixture+"next");
+        await Until(()=>!Active.Busy&&Active.Url.EndsWith("next"));
+        Check(extensionView==null&&editorPage==null,"Navigation closes Cookie-Editor for the previous page");
+        SelectPage(listing);Remove(first);Remove(second);
+        await Task.Delay(300);
+    }
     async Task TestWebStore(){
         var profile=await Profile();
         const string other="ddkjiahejlhfcafbddmgiahcphecmpfh";
@@ -494,7 +545,7 @@ internal sealed partial class Browser
             box.Controls.OfType<Button>().First(b=>b.DialogResult==choice).PerformClick();
         };
         driver.Start();
-        foreach(var id in new[]{SponsorId,other}){
+        foreach(var id in new[]{SponsorId,other,CookieEditorId}){
             New(StoreFixture+id);
             await Until(()=>Active.Core!=null&&Active.NavigationId!=0&&!Active.Busy&&Active.Title=="Store fixture",20000);
             await Task.Delay(300);
@@ -515,6 +566,7 @@ internal sealed partial class Browser
             Program.Report("Store result "+storeStatus);
             Check((await profile.GetBrowserExtensionsAsync()).Any(x=>x.Id==id&&x.IsEnabled),"Verified store package loaded with original ID "+id);
             await CheckButtons(id);
+            if(id==CookieEditorId)await CheckEditor();
             var prior=answered;
             await InstallStore(id);
             Check((await profile.GetBrowserExtensionsAsync()).Count(x=>x.Id==id)==1&&answered==prior,"Duplicate store install ignored");

@@ -7,6 +7,7 @@ namespace Ayana;
 
 internal sealed partial class Browser
 {
+    const string EditorFixture="https://separate.ayana.invalid/";
     const string FixtureUrl="https://test.ayana.invalid/";
     const string StoreFixture="https://chromewebstore.google.com/detail/ayana-test/";
     void TestRoutes(CoreWebView2 core){
@@ -37,9 +38,10 @@ internal sealed partial class Browser
             e.ResultFilePath=Path.Combine(dir,target.EndsWith("direct")?"ayana-direct.txt":"ayana-sample.txt");
             e.Handled=true;
         };
+        core.AddWebResourceRequestedFilter(EditorFixture+"*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.AddWebResourceRequestedFilter(FixtureUrl+"*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested+=(_,e)=>{
-            if(!e.Request.Uri.StartsWith(FixtureUrl))return;
+            if(!e.Request.Uri.StartsWith(FixtureUrl)&&!e.Request.Uri.StartsWith(EditorFixture))return;
             if(e.Request.Uri==FixtureUrl+"attachment"||e.Request.Uri==FixtureUrl+"direct"){
                 e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream("Ayana download test"u8.ToArray()),200,"OK",
                     "Content-Length: 19\r\nContent-Disposition: attachment; filename=\"ayana-sample.txt\"\r\nContent-Type: application/octet-stream");

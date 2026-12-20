@@ -142,6 +142,7 @@ internal sealed partial class Browser:Form
     void Save(){if(!guest)try{m.Save(StateFile);}catch(Exception e){Program.Error(e);}}
     void State(bool data=false){
         if(!IsLive||m.Tabs.Count==0)return;
+        CheckEditorPage();
         var a=Active;
         Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
         Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,

@@ -12,6 +12,45 @@ internal sealed partial class Browser
     WebView2? extensionView;
     string extensionId="";
     Rectangle extensionArea;
+    Page? editorPage;
+    string editorSource="";
+    void CheckEditorPage(){
+        if(editorPage!=null&&(editorPage!=Active||Active.Busy||Active.DownloadOnly||Active.Error!=""||Active.Core?.Source!=editorSource)){
+            CloseExtensionView();Panel("");
+        }
+    }
+    const string CookieEditorId="hlkenndednhfkekhgcdicdfddnkalmdm";
+    // Each WebView2 has its own Chromium window. Find the site among tabs the
+    // extension can already see. Never inject a browsing URL into a document.
+    static string EditorTabScript(string source,string popup){
+        var salt=Guid.NewGuid().ToString("N");
+        var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(salt+source)));
+        return $$"""
+        (()=>{
+          if(window!==top || location.protocol!=='chrome-extension:' || location.hostname!=='{{CookieEditorId}}')return
+          if(location.pathname!==new URL({{JsonSerializer.Serialize(popup)}},location.origin+'/').pathname)return
+          const api=globalThis.chrome
+          if(api?.runtime?.id!=='{{CookieEditorId}}'||!api.runtime.getManifest().permissions?.includes('tabs')||!api.tabs?.query)return
+          const query=api.tabs.query.bind(api.tabs)
+          const target='{{hash}}'
+          async function select(tabs){
+            for(const tab of tabs){
+              if(!tab.url || !/^https?:\/\//i.test(tab.url))continue
+              const bytes=new TextEncoder().encode('{{salt}}'+tab.url)
+              const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
+              if(Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()===target)return [tab]
+            }
+            return []
+          }
+          api.tabs.query=function(info,callback){
+            if(!info?.active||!info.currentWindow||Object.keys(info).some(k=>k!=='active'&&k!=='currentWindow'))return query(...arguments)
+            const result=query({active:true}).then(select).then(tabs=>tabs.length?tabs:query(info))
+            if(typeof callback!=='function')return result
+            result.then(callback,()=>query(info,callback))
+          }
+        })()
+        """;
+    }
 
     async Task LoadExtensionButtons(){
         await Task.Delay(250);
@@ -105,7 +144,7 @@ internal sealed partial class Browser
             if(extensionGeneration!=next||!IsLive||closing)return;
         }
         extensionEntries=entries.ToDictionary(x=>x.Id);
-        Send(new{kind="extensions",items=entries.OrderBy(x=>x.Name).Select(x=>new{x.Id,x.Name,x.IsEnabled,x.Pin,x.Icon,hasPanel=x.Popup!="",hasOptions=x.Options!=""})});
+        Send(new{kind="extensions",items=entries.OrderBy(x=>x.Name).Select(x=>new{x.Id,x.Name,x.IsEnabled,x.Pin,x.Icon,sitePanel=x.Id==CookieEditorId,hasPanel=x.Popup!="",hasOptions=x.Options!=""})});
     }
     void LayoutExtension(Rectangle area){
         extensionArea=Rectangle.Intersect(ClientRectangle,area);
@@ -116,6 +155,7 @@ internal sealed partial class Browser
     void CloseExtensionView(){
         extensionSerial++;
         var view=extensionView;
+        editorPage=null;editorSource="";
         extensionView=null;extensionId="";view?.Dispose();
     }
     async Task OpenExtensionView(string id,bool options){
@@ -123,6 +163,15 @@ internal sealed partial class Browser
         if(guest||!extensionEntries.TryGetValue(id,out var entry)||!entry.IsEnabled){Panel("extensions");return;}
         string path=options?entry.Options:entry.Popup;
         if(path==""){Panel("extensions");return;}
+        if(id==CookieEditorId&&!options){
+            if(Active.Busy||Active.Error!=""||Active.DownloadOnly||Active.Core?.Source is not string source||!Addresses.Http(source)){
+                Panel("");
+                Toast(Active.Busy?T("Дождитесь загрузки сайта и откройте Cookie-Editor ещё раз.","Wait for the site to finish loading, then reopen Cookie-Editor."):
+                    T("Откройте сайт в этой вкладке, затем нажмите Cookie-Editor.","Open a website in this tab, then click Cookie-Editor."));
+                return;
+            }
+            editorPage=Active;editorSource=source;
+        }
         var serial=extensionSerial;
         var prefix="chrome-extension://"+id+"/";
         void Failure(){
@@ -162,6 +211,10 @@ internal sealed partial class Browser
             };
             core.ProcessFailed+=(_,e)=>{if(IsLive&&e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)BeginInvoke(Failure);};
             LayoutExtension(extensionArea);
+            if(editorPage!=null){
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(EditorTabScript(editorSource,path));
+                if(!IsLive||closing||serial!=extensionSerial)return;
+            }
             core.Navigate(prefix+path);
         }catch{Failure();}
     }

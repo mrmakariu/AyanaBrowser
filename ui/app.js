@@ -212,8 +212,9 @@ function extCards(items){
 function extHeader(){
  const o=dialog.extensions?.find(item=>item.id===extId)
  if(!o)return
+ const name=o.sitePanel&&extMode!=='options'&&S.siteHost?o.name+' · '+S.siteHost:o.name
  $('#panelHead').innerHTML=b('arrow-left','manageExt',t('Все расширения','All extensions'),o.id)+extIcon(o)+
- `<span class="grow cut" title="${esc(o.name)}">${esc(o.name)}</span>`+extPin(o)+
+ `<span class="grow cut" title="${esc(name)}">${esc(name)}</span>`+extPin(o)+
  (extMode==='options'?(o.hasPanel?b('puzzle','openExt',t('Панель расширения','Extension panel'),o.id):''):extOptions(o))+
  b('x','dismiss',t('Закрыть','Close'))
  $('#body').innerHTML='<p>'+t('Открываю расширение…','Opening extension…')+'</p>'
