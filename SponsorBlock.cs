@@ -54,6 +54,7 @@ internal sealed partial class Browser
                 sponsorStatus=T("Устанавливаю…","Installing…");State();
                 // WebView2 keeps using this directory after installation.
                 current=await profile.AddBrowserExtensionAsync(folder).WaitAsync(token.Token);
+                m.ExtensionFolders[current.Id]=folder;
             }
             if(!current.IsEnabled)await current.EnableAsync(true).WaitAsync(token.Token);
             m.Prefs["sponsorId"]=current.Id;Dirty();

@@ -5,6 +5,204 @@ namespace Ayana;
 
 internal sealed partial class Browser
 {
+    async Task CheckShield(){
+        var view=Active.Core!;var shell=ui.CoreWebView2;
+        var start=Active.Blocked;
+        await view.ExecuteScriptAsync("""
+          document.body.insertAdjacentHTML('beforeend','<div id="adTest" class="ad-slot">ad</div><div id="normalTest">story</div>')
+          window.checkFilter=key=>{window.shieldStatus=0;fetch('/ads/banner/'+key+'.js',{cache:'no-store'}).then(r=>window.shieldStatus=r.status)}
+          window.checkFilter(1)
+          """);
+        await Task.Delay(650);
+        Check(await view.ExecuteScriptAsync("window.shieldStatus===204 && getComputedStyle(adTest).display==='none' && getComputedStyle(normalTest).display!=='none'")=="true"&&Active.Blocked==start+1,
+            "Ad request filter and cosmetic rules preserve ordinary content");
+        await shell.ExecuteScriptAsync("document.querySelector('.shieldBtn').click()");
+        await Task.Delay(160);
+        Check(await shell.ExecuteScriptAsync("document.querySelector('#pageBlocked').innerText==='"+Active.Blocked+"' && !!document.querySelector('.shieldBtn span')")=="true",
+            "Shield badge and site counter");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=siteShield]').click()");
+        await Until(()=>!ProtectedSite(Active.Url));
+        await view.ExecuteScriptAsync("checkFilter(2)");
+        await Task.Delay(300);
+        Check(await view.ExecuteScriptAsync("window.shieldStatus===200&&getComputedStyle(adTest).display!=='none'")=="true"&&ProtectedSite("https://other.invalid"),
+            "Per-site exception restores requests and ad slots on one host");
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=siteShield]').click();show()");
+        await Until(()=>ProtectedSite(Active.Url));
+        await Task.Delay(200);
+        Check(await view.ExecuteScriptAsync("getComputedStyle(adTest).display==='none'")=="true","Re-enable ads filter without reload");
+    }
+    async Task CheckButtons(string id,bool manual=false){
+        var shell=ui.CoreWebView2;
+        await Extensions("extensions","");
+        await Task.Delay(250);
+        var selector="document.querySelector('.extBtn[data-v=\""+id+"\"]')";
+        Check(extensionEntries.TryGetValue(id,out var info)&&info.Popup!=""&&info.Options!=""&&
+            await shell.ExecuteScriptAsync("!!"+selector)=="true","Toolbar button and manifest "+id);
+        await shell.ExecuteScriptAsync(selector+".click()");
+        await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Popup));
+        await Task.Delay(manual?300:1150);
+        async Task<bool> Loaded(){
+            var core=extensionView!.CoreWebView2;
+            return !core.Settings.AreHostObjectsAllowed&&!core.Settings.IsWebMessageEnabled&&
+                await core.ExecuteScriptAsync("chrome.runtime.id==='"+id+"' && !!document.body && document.body.childElementCount>0")=="true";
+        }
+        Check(await Loaded()&&extensionView!.Left>=viewport.Right-1&&extensionView.Width>150,"Isolated extension panel "+id);
+        if(manual){
+            Check(await extensionView!.CoreWebView2.ExecuteScriptAsync("document.querySelector('button').click(); document.title")=="\"Clicked\"","User interface invokes real extension script");
+            await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=pinExt]').click()");
+            await Until(()=>extensionEntries.TryGetValue(id,out var o)&&!o.Pin);
+            await Task.Delay(150);
+            Check(await shell.ExecuteScriptAsync("!"+selector)=="true","Unpin hides the button and preserves panel");
+            await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=pinExt]').click()");
+            await Until(()=>extensionEntries.TryGetValue(id,out var o)&&o.Pin);
+            await Task.Delay(150);
+            Check(await shell.ExecuteScriptAsync("!!"+selector)=="true","Pin returns the button");
+        }
+        await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=openOptions]').click()");
+        await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Options));
+        await Task.Delay(manual?250:950);
+        Check(await Loaded(),"Open extension settings "+id);
+        await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=dismiss]').click()");
+        await Until(()=>extensionView==null);
+        await Task.Delay(150);
+    }
+    async Task CheckDownload(){
+        var view=Active.Core!;
+        var original=Active.Url;
+        var file=Path.Combine(dir,"ayana-sample.txt");
+        view.Navigate(FixtureUrl+"attachment");
+        await Until(()=>File.Exists(file)&&jobs.Values.Any(op=>op.State==Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Completed));
+        await Task.Delay(450);
+        Check(File.ReadAllText(file)=="Ayana download test"&&Active.Url==original&&Active.View!.Visible&&!Active.Busy&&Active.Error=="",
+            "Completed attachment preserves source document and does not show a connection failure");
+        var originalPage=Active;
+        New(FixtureUrl+"direct");
+        string direct=Path.Combine(dir,"ayana-direct.txt");
+        await Until(()=>File.Exists(direct)&&jobs.Values.Count(op=>op.State==Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Completed)>=2);
+        await Task.Delay(500);
+        Check(Active.DownloadOnly&&Active.Url==""&&Active.Error==""&&!Active.Busy&&File.ReadAllText(direct)=="Ayana download test"&&
+            await ui.CoreWebView2.ExecuteScriptAsync("panel==='downloads'")=="true","Download link in an empty tab shows Downloads and saves real bytes");
+        await ui.CoreWebView2.ExecuteScriptAsync("show()");
+        Remove(Active);SelectPage(originalPage);await Task.Delay(250);
+        var sample=new Page();
+        sample.StartNavigation(11,FixtureUrl+"attachment");
+        sample.CompleteNavigation(11,false,0,Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.Disconnected);
+        Check(sample.DownloadStarted(FixtureUrl+"attachment",true)&&sample.Error==""&&sample.DownloadOnly,"Late attachment handoff in a new tab clears spurious offline state");
+        sample.StartNavigation(12,FixtureUrl+"link");
+        sample.StartNavigation(12,FixtureUrl+"redirect");
+        sample.CompleteNavigation(12,false,0,Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled);
+        Check(sample.DownloadStarted(FixtureUrl+"link#download",true)&&sample.DownloadOnly,"Redirected attachment matched by original URL after cancellation");
+        sample.StartNavigation(13,FixtureUrl+"other");
+        Check(!sample.DownloadStarted(FixtureUrl+"redirect",true)&&sample.CompleteNavigation(13,false,0,Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.Disconnected)&&sample.Error=="Disconnected",
+            "An unrelated download cannot suppress an actual network error");
+    }
+    async Task TestRailAndPlayer(){
+        var shell=ui.CoreWebView2;
+        var page=Active;
+        var site=page.Core!;
+        int width=page.View!.Width,left=page.View.Left;
+        await shell.ExecuteScriptAsync("document.querySelector('#nav .railButton').click()");
+        await Until(()=>!m.On("rail",true)&&page.View!.Width>width);
+        Check(page.View.Left<left&&await shell.ExecuteScriptAsync("document.querySelector('#rail').hidden&&document.querySelector('.railButton').getAttribute('aria-expanded')==='false'")=="true",
+            "Left sidebar collapse frees page width and keeps expand button");
+        Save();Check(!Model.Read(StateFile).On("rail",true),"Sidebar preference persisted");
+        var key=new KeyEventArgs(Keys.Alt|Keys.B);KeysDown(this,key);
+        await Until(()=>m.On("rail",true)&&page.View!.Width==width);
+        Check(key.Handled&&page.View.Left==left,"Alt+B restores sidebar and page bounds");
+        await shell.ExecuteScriptAsync("post('pref','1','right')");
+        await Until(()=>m.On("right")&&page.View!.Left<left);
+        int rightLeft=page.View.Left;
+        await shell.ExecuteScriptAsync("document.querySelector('#tools .railButton').click()");
+        await Until(()=>!m.On("rail",true)&&page.View!.Width>width);
+        Check(page.View.Left==rightLeft,"Right sidebar toggle preserves left edge");
+        await shell.ExecuteScriptAsync("show('menu');document.querySelector('#drawer [data-cmd=toggleRail]').click()");
+        await Until(()=>m.On("rail",true)&&page.View!.Width==width);
+        await shell.ExecuteScriptAsync("post('pref','0','right')");
+        await Until(()=>!m.On("right")&&page.View!.Left==left);
+        Check(await shell.ExecuteScriptAsync("!!document.querySelector('#addressTools [data-cmd=pip]')")=="true","Mini-player available from address bar");
+
+        // Synthetic animated source, with no external media requests or device access.
+        await site.ExecuteScriptAsync("""
+          (()=>{
+            const sample=document.createElement('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+            document.body.prepend(document.createElement('video'),sample)
+            sample.id='sample';sample.autoplay=true;sample.muted=true;sample.playsInline=true
+            sample.style.cssText='position:fixed;left:8px;top:8px;width:480px;height:270px;z-index:3'
+            canvas.width=480;canvas.height=270;let i=0
+            window.testTimer=setInterval(()=>{
+              const bg=ctx.createLinearGradient(0,0,480,270);bg.addColorStop(0,'#1c203c');bg.addColorStop(1,'#733759')
+              ctx.fillStyle=bg;ctx.fillRect(0,0,480,270);ctx.fillStyle='#ff97be'
+              ctx.beginPath();ctx.arc(240+100*Math.sin(i++/20),130,24,0,Math.PI*2);ctx.fill()
+            },60)
+            sample.srcObject=canvas.captureStream(16)
+            sample.addEventListener('enterpictureinpicture',e=>window.pipSize=[e.pictureInPictureWindow.width,e.pictureInPictureWindow.height])
+          })()
+          """);
+        for(int i=0;i<60&&await site.ExecuteScriptAsync("document.querySelector('#sample').readyState>=2")!="true";i++)await Task.Delay(100);
+        Check(await site.ExecuteScriptAsync("document.querySelector('#sample').videoWidth===480&&typeof window[Symbol.for('ayana.player.v1')]==='object'")=="true","Synthetic video ready and player script active");
+        await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mouseMoved","x":228,"y":136,"button":"none"}""");
+        await Task.Delay(300);
+        Check(await site.ExecuteScriptAsync("!!document.querySelector('[data-ayana-mini]')")=="true","Video hover reveals pop-out button");
+        using(var preview=File.Create(Path.Combine(AppContext.BaseDirectory,"player-preview.png")))
+            await site.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,preview);
+        await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mousePressed","x":248,"y":36,"button":"left","buttons":1,"clickCount":1}""");
+        await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mouseReleased","x":248,"y":36,"button":"left","buttons":0,"clickCount":1}""");
+        await Task.Delay(800);
+        Program.Report("PiP "+await site.ExecuteScriptAsync("({status:window[Symbol.for('ayana.player.v1')].status(),active:document.pictureInPictureElement?.id,size:window.pipSize})"));
+        await Until(()=>miniPage==page&&!miniBusy,5500);
+        Check(await site.ExecuteScriptAsync("window.pipSize.every(n=>n>0)&&document.pictureInPictureElement?.id==='sample'")=="true","Real native picture-in-picture window from hover click");
+        await site.ExecuteScriptAsync("window.startMiniTime=document.querySelector('#sample').currentTime");
+        New();
+        await Task.Delay(450);
+        Hibernate(true);
+        Check(!CanSleep(page)&&!page.Asleep&&await site.ExecuteScriptAsync("document.pictureInPictureElement?.currentTime>window.startMiniTime")=="true","Mini-player continues in background and resists hibernation");
+        var newTab=Active;
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=returnVideo]').click()");
+        await Until(()=>miniPage==null&&page==Active&&!miniBusy);
+        Remove(newTab);
+        Check(await site.ExecuteScriptAsync("!document.pictureInPictureElement&&document.querySelector('#sample').currentTime>0")=="true","Return to original tab without loading video again");
+        key=new KeyEventArgs(Keys.Alt|Keys.P);KeysDown(this,key);
+        await Until(()=>miniPage==page&&!miniBusy);
+        Check(key.Handled&&await site.ExecuteScriptAsync("document.pictureInPictureElement?.id==='sample'")=="true","Alt+P selects the playable video over an empty one");
+        await shell.ExecuteScriptAsync("document.querySelector('#addressTools [data-cmd=pip]').click()");
+        await Until(()=>miniPage==null&&!miniBusy);
+        Check(await site.ExecuteScriptAsync("!document.pictureInPictureElement")=="true","Toolbar button exits mini-player");
+        await site.ExecuteScriptAsync("document.querySelector('#sample').disablePictureInPicture=true");
+        await ToggleMini(page);
+        Check(miniPage==null&&await site.ExecuteScriptAsync("document.querySelector('#sample').disablePictureInPicture&&!document.pictureInPictureElement")=="true",
+            "Site video opt-out respected");
+        await site.ExecuteScriptAsync("clearInterval(testTimer);document.querySelector('#sample').srcObject.getTracks().forEach(t=>t.stop());document.querySelectorAll('video').forEach(v=>v.remove())");
+        await site.ExecuteScriptAsync("""
+          (()=>{
+            const f=document.createElement('iframe')
+            f.src='https://embedded.ayana.invalid/sample'
+            f.allow='picture-in-picture; autoplay'
+            f.width=440;f.height=270;f.id='embedded'
+            f.style.cssText='position:fixed;left:8px;top:8px;border:0'
+            document.body.prepend(f)
+          })()
+          """);
+        await Until(()=>page.Frames.Count==1);
+        var embedded=page.Frames.First();
+        for(int i=0;i<60&&await VideoEval(site,embedded,"document.querySelector('video')?.readyState>=2")!="true";i++)await Task.Delay(100);
+        await ToggleMini(page);
+        if(miniPage==null){
+            await Task.Delay(250);
+            Check(await VideoEval(site,embedded,"!!document.querySelector('[data-ayana-mini]')")=="true","Embedded player offers explicit click when required");
+            await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mousePressed","x":216,"y":44,"button":"left","buttons":1,"clickCount":1}""");
+            await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","""{"type":"mouseReleased","x":216,"y":44,"button":"left","buttons":0,"clickCount":1}""");
+            await Task.Delay(650);
+            Program.Report("Embedded player "+await VideoEval(site,embedded,"({status:window[Symbol.for('ayana.player.v1')]?.status(),url:location.href,pip:!!document.pictureInPictureElement})"));
+            await Until(()=>miniPage!=null,4500);
+        }
+        Check(miniPage==page&&miniFrame==embedded&&await VideoEval(site,embedded,"!!document.pictureInPictureElement")=="true","Embedded video in another origin opens in native player");
+        await VideoEval(site,embedded,"document.exitPictureInPicture();true");
+        await Until(()=>miniPage==null,5500);
+        Check(!miniWatch.Enabled,"Closing native video clears tab indicator and stops polling");
+        await site.ExecuteScriptAsync("document.querySelector('#embedded').remove()");
+        await Until(()=>page.Frames.Count==0);
+        Check(page.Frames.Count==0,"Removed video frame released");
+    }
     async Task TestSearchAndUpdates(){
         var core=ui.CoreWebView2;
         Check(Suggestions.Endpoint("https://example.org","",false)==null&&Suggestions.Endpoint("name@local","",false)==null&&
@@ -316,6 +514,7 @@ internal sealed partial class Browser
             await Until(()=>sponsorRequest==null,95000);
             Program.Report("Store result "+storeStatus);
             Check((await profile.GetBrowserExtensionsAsync()).Any(x=>x.Id==id&&x.IsEnabled),"Verified store package loaded with original ID "+id);
+            await CheckButtons(id);
             var prior=answered;
             await InstallStore(id);
             Check((await profile.GetBrowserExtensionsAsync()).Count(x=>x.Id==id)==1&&answered==prior,"Duplicate store install ignored");

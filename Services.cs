@@ -8,20 +8,6 @@ namespace Ayana;
 
 internal sealed partial class Browser
 {
-    internal static readonly string[] Filters=["doubleclick.net","googleadservices.com","googlesyndication.com","google-analytics.com","googletagmanager.com","adservice.google.com","ads.yahoo.com","adnxs.com","adsrvr.org","adform.net","criteo.com","criteo.net","taboola.com","outbrain.com","scorecardresearch.com","hotjar.com","clarity.ms","mc.yandex.ru","an.yandex.ru","adfox.ru","top-fwz1.mail.ru","pixel.facebook.com","connect.facebook.net","amazon-adsystem.com","moatads.com","ads-twitter.com"];
-    internal static bool Block(string host)=>Filters.Any(x=>host==x||host.EndsWith("."+x,StringComparison.OrdinalIgnoreCase));
-    void SetupProtection(CoreWebView2 c){
-        foreach(var domain in Filters)
-            c.AddWebResourceRequestedFilter("*://*"+domain+"/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
-        c.WebResourceRequested+=(_,e)=>{
-            if(!m.On("shield",true)||e.ResourceContext==CoreWebView2WebResourceContext.Document)return;
-            if(Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out var uri)&&Block(uri.Host)){
-                e.Response=c.Environment.CreateWebResourceResponse(null,403,"Blocked","Content-Length: 0");
-                m.Blocked++;Dirty();
-            }
-        };
-        c.PermissionRequested+=(_,e)=>RequestPermission(c,e);
-    }
     bool FocusedOrActive()=>Form.ActiveForm==this;
     async Task Permissions(string value){
         var profile=await Profile();
@@ -43,25 +29,37 @@ internal sealed partial class Browser
             if(ext.GetProperty("manifest_version").GetInt32()!=3)throw new NotSupportedException("Manifest V3 only");
             var list=string.Join("\n",new[]{"permissions","host_permissions","content_scripts","optional_permissions","optional_host_permissions"}.Where(k=>ext.TryGetProperty(k,out _)).Select(k=>k+": "+ext.GetProperty(k)));
             if(!Confirm($"{ext.GetProperty("name")}\n{dlg.SelectedPath}\n{Short(list,1200)}\n\n"+T("Загрузить расширение? Оно может читать и менять данные сайтов. Доверяйте только проверенным файлам.","Load extension? It can read or change site data. Use trusted sources only."),T("Установить расширение?","Install extension?"),T("Установить","Install")))return;
-            await profile.AddBrowserExtensionAsync(dlg.SelectedPath).WaitAsync(TimeSpan.FromSeconds(25));
+            var installed=await profile.AddBrowserExtensionAsync(dlg.SelectedPath).WaitAsync(TimeSpan.FromSeconds(25));
+            m.ExtensionFolders[installed.Id]=dlg.SelectedPath;Dirty();
         }
         bool IsUserExtension(CoreWebView2BrowserExtension x)=>x.Name!="Microsoft Clipboard Extension"&&x.Name!="Microsoft Edge PDF Viewer";
         var item=(await profile.GetBrowserExtensionsAsync()).FirstOrDefault(x=>x.Id==v&&IsUserExtension(x));
-        if(item!=null&&cmd=="toggleExt")await item.EnableAsync(!item.IsEnabled);
+        if(item!=null&&cmd=="pinExt"){m.Prefs["extPin."+v]=m.On("extPin."+v,true)?"0":"1";Dirty();}
+        if(item!=null&&cmd=="toggleExt"){
+            if(extensionId==item.Id)CloseExtensionView();
+            await item.EnableAsync(!item.IsEnabled);
+        }
         if(item!=null&&cmd=="delExt"&&Confirm(T("Удалить расширение?","Remove extension?"),item.Name,T("Удалить","Remove"))){
+            if(extensionId==v)CloseExtensionView();
             await item.RemoveAsync();
+            m.ExtensionFolders.Remove(v);m.Prefs.Remove("extPin."+v);Dirty();
             if(m.Prefs.Remove("storeFolder."+v,out var token)){RemoveStoreFolder(v,token);Dirty();}
             if(storeTarget==v){storeTarget=storeStatus="";State(true);}
-            if(item.Id==m.Get("sponsorId")){m.Prefs.Remove("sponsorId");sponsorStatus="";Dirty();State(true);}
+            if(v==m.Get("sponsorId")){m.Prefs.Remove("sponsorId");sponsorStatus="";Dirty();State(true);}
         }
-        Send(new{kind="extensions",items=(await profile.GetBrowserExtensionsAsync()).Where(IsUserExtension).Select(x=>new{x.Id,x.Name,x.IsEnabled})});
+        await SendButtons((await profile.GetBrowserExtensionsAsync()).Where(IsUserExtension).ToArray());
     }
     readonly Dictionary<string,CoreWebView2DownloadOperation> jobs=[];
     DateTime lastUpdate;
-    void Download(object? sender,CoreWebView2DownloadStartingEventArgs e){
+    void Download(Page page,CoreWebView2 source,CoreWebView2DownloadStartingEventArgs e){
         var op=e.DownloadOperation;
+        if(page.Core==source&&page.DownloadStarted(op.Uri,string.IsNullOrEmpty(source.Source)||source.Source=="about:blank")){
+            if(!page.DownloadOnly&&Addresses.Http(source.Source))page.Url=source.Source;
+            if(page.DownloadOnly&&page==Active)Panel("downloads");
+            State();LayoutViews();Dirty();
+        }
         // Never cancel a store download. The toolbar also works if a listing uses an unfamiliar button.
-        if(!guest&&sender==Active.Core&&StorePackage.PageId(Active.Url) is {Length:32} id&&
+        if(!guest&&source==Active.Core&&StorePackage.PageId(Active.Url) is {Length:32} id&&
             op.MimeType=="application/x-chrome-extension"){
             storeTarget=id;
             StoreUpdate(T("Для установки нажмите «Установить в Ayana».","Choose Install in Ayana to add this extension."));
@@ -69,6 +67,8 @@ internal sealed partial class Browser
         string key=Guid.NewGuid().ToString("N");jobs[key]=op;
         op.BytesReceivedChanged+=(_,_)=>{if((DateTime.UtcNow-lastUpdate).TotalMilliseconds>400)Jobs("jobs","");};
         op.StateChanged+=(_,_)=>{
+            if(op.State==CoreWebView2DownloadState.Interrupted&&op.InterruptReason!=CoreWebView2DownloadInterruptReason.UserCanceled)
+                Toast(T("Скачивание прервано. Откройте «Загрузки».","Download interrupted. See Downloads."),3);
             if(op.State==CoreWebView2DownloadState.Completed)Toast(T("Скачано · ","Downloaded · ")+Path.GetFileName(op.ResultFilePath),1);
             Jobs("jobs","");
         };
@@ -81,7 +81,7 @@ internal sealed partial class Browser
             if(cmd=="reveal"&&File.Exists(op.ResultFilePath))Process.Start("explorer.exe","/select,\""+op.ResultFilePath+"\"");
         }
         lastUpdate=DateTime.UtcNow;
-        Send(new{kind="downloads",items=jobs.Reverse().Select(x=>new{id=x.Key,file=Path.GetFileName(x.Value.ResultFilePath),state=x.Value.State.ToString(),x.Value.BytesReceived,x.Value.TotalBytesToReceive,x.Value.CanResume})});
+        Send(new{kind="downloads",items=jobs.Reverse().Select(x=>new{id=x.Key,file=Path.GetFileName(x.Value.ResultFilePath),state=x.Value.State.ToString(),reason=x.Value.InterruptReason.ToString(),x.Value.BytesReceived,x.Value.TotalBytesToReceive,x.Value.CanResume})});
     }
     internal static long Memory(int pid){try{using var p=Process.GetProcessById(pid);return p.WorkingSet64/1048576;}catch{return 0;}}
     async Task Tasks(){

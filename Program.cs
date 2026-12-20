@@ -131,6 +131,7 @@ internal record Link(string Title,string Url,string Date="");
 internal record Todo(string Text,bool Done);
 internal sealed class Model
 {
+    public Dictionary<string,string> ExtensionFolders{get;set;}=new();
     public Dictionary<string,string> Prefs{get;set;}=new();
     public List<Link> Marks{get;set;}=[];
     public List<Link> History{get;set;}=[];
@@ -162,19 +163,41 @@ internal sealed class Page
     public bool Muted{get;set;}
     public double Zoom{get;set;}=1;
     public bool Asleep=>View==null && Url!="" && Error=="" && !Busy;
+    [JsonIgnore] public readonly HashSet<CoreWebView2Frame> Frames=[];
     [JsonIgnore] public WebView2? View;
     [JsonIgnore] public DateTime Used=DateTime.UtcNow;
     [JsonIgnore] public bool Busy,Playing;
     [JsonIgnore] public string Icon="",Error="";
     [JsonIgnore] public ulong NavigationId;
-    [JsonIgnore] public bool HasSiteDocument;
+    [JsonIgnore] public int Blocked;
+    [JsonIgnore] public bool HasSiteDocument,DownloadOnly;
+    [JsonIgnore] readonly HashSet<string> navigationTargets=new(StringComparer.Ordinal);
+    [JsonIgnore] string previousIcon="";
+    [JsonIgnore] long downloadDeadline;
+    [JsonIgnore] bool attachment;
+    public bool DownloadStarted(string url,bool empty){
+        if((!Busy&&Environment.TickCount64>downloadDeadline)||!navigationTargets.Contains(url.Split('#')[0]))return false;
+        navigationTargets.Clear();
+        attachment=true;DownloadOnly=empty;
+        Busy=false;Error="";Icon=previousIcon;HasSiteDocument=!empty;
+        if(empty){Url=Title=Icon="";}
+        return true;
+    }
     [JsonIgnore] public CancellationTokenSource? Translation;
     [JsonIgnore] public string TranslationInfo="",TranslationKey="";
     [JsonIgnore] public bool GoogleBlocked;
     void ResetDocument(){
         Translation?.Cancel();Translation=null;TranslationKey=TranslationInfo="";GoogleBlocked=false;
     }
-    public void StartNavigation(ulong navigationId){
+    public void StartNavigation(ulong navigationId,string request=""){
+        if(navigationId!=NavigationId){
+            previousIcon=Icon;
+            navigationTargets.Clear();
+        }
+        // The download can refer to either end of a redirect chain.
+        if(request!="")navigationTargets.Add(request.Split('#')[0]);
+        downloadDeadline=0;
+        attachment=DownloadOnly=false;
         ResetDocument();
         NavigationId=navigationId;
         HasSiteDocument=false;
@@ -184,9 +207,13 @@ internal sealed class Page
     public bool CompleteNavigation(ulong navigationId,bool success,int status,CoreWebView2WebErrorStatus reason){
         // A superseded request can finish after the next NavigationStarting.
         // It must not hide that newer document, change its spinner or record a visit.
-        if(navigationId!=NavigationId)return false;
+        if(navigationId!=NavigationId||attachment)return false;
         Busy=false;
         Error="";
+        if(!success&&status<400&&reason is CoreWebView2WebErrorStatus.OperationCanceled
+            or CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.ConnectionReset or CoreWebView2WebErrorStatus.Disconnected)
+            downloadDeadline=Environment.TickCount64+5000;
+        else navigationTargets.Clear();
         if(success||reason is CoreWebView2WebErrorStatus.OperationCanceled
             or CoreWebView2WebErrorStatus.ValidAuthenticationCredentialsRequired
             or CoreWebView2WebErrorStatus.ValidProxyAuthenticationRequired
@@ -200,6 +227,7 @@ internal sealed class Page
     [JsonIgnore] public CoreWebView2? Core=>View?.CoreWebView2;
     public void Drop(){
         ResetDocument();
+        Frames.Clear();attachment=DownloadOnly=false;navigationTargets.Clear();previousIcon="";
         var v=View;View=null;v?.Dispose(); Busy=Playing=HasSiteDocument=false;NavigationId=0;Icon="";
     }
 }

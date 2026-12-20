@@ -50,9 +50,10 @@ internal sealed partial class Browser:Form
         Shown+=async(_,_)=>{try{await Init();}catch(Exception e){Program.Error(e);Close();}};
         write.Tick+=(_,_)=>{write.Stop();Save();};
         idle.Tick+=(_,_)=>Hibernate();
+        miniWatch.Tick+=async(_,_)=>await CheckMini();
         Activated+=(_,_)=>{if(!guest&&!Program.Test)File.WriteAllText(Path.Combine(Program.Root,"last"),id);};
         FormClosing+=OnExit;
-        FormClosed+=(_,_)=>{idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
+        FormClosed+=(_,_)=>{miniWatch.Dispose();idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
         gestures.Tick+=Gesture;
         Deactivate+=(_,_)=>{gestures.Stop();gestureStart=null;};
         Activated+=(_,_)=>gestures.Enabled=m.On("gestures");
@@ -143,8 +144,9 @@ internal sealed partial class Browser:Form
         if(!IsLive||m.Tabs.Count==0)return;
         var a=Active;
         Text=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
-        Send(new{kind="state",name,guest,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
+            siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,t.Icon,t.Error}),
             info=data?new{m.Prefs,m.Todos,m.Note,m.Quick,m.QuickArt,m.Marks,m.Closed,history=m.History.Take(500)}:null});
@@ -161,11 +163,12 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
+        CloseExtensionView();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
         sponsorRequest?.Cancel();
         foreach(var page in m.Tabs)page.Translation?.Cancel();
-        idle.Stop();write.Stop();
+        miniWatch.Stop();idle.Stop();write.Stop();
         m.Prefs["max"]=(full?oldState:WindowState)==FormWindowState.Maximized?"1":"0";
         if(m.On("clear")&&!guest){
             e.Cancel=true;
@@ -179,7 +182,7 @@ internal sealed partial class Browser:Form
         var a=Active;var b=Other;
         foreach(var t in m.Tabs){
             if(t.View is not {} v)continue;
-            bool show=(t==a||t==b)&&viewport.Width>0&&viewport.Height>0&&t.Error=="";
+            bool show=!t.DownloadOnly&&(t==a||t==b)&&viewport.Width>0&&viewport.Height>0&&t.Error=="";
             if(show){
                 var rect=viewport;
                 if(b!=null){rect.Width=(rect.Width-4)/2;if(t==b)rect.X+=rect.Width+4;}
@@ -234,16 +237,16 @@ internal sealed partial class Browser:Form
                 if(t.View!=v)return;
                 if(StoreIntent(t,c,e))return;
                 if(!Addresses.Http(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
-                bool wasHidden=t.Error.Length!=0;
-                t.StartNavigation(e.NavigationId);
+                bool wasHidden=t.Error.Length!=0||t.DownloadOnly;
+                t.StartNavigation(e.NavigationId,e.Uri);
                 if(wasHidden)LayoutViews();
                 State();
             };
             c.ContentLoading+=(_,e)=>{
-                if(t.View==v&&e.NavigationId==t.NavigationId)t.HasSiteDocument=!e.IsErrorPage;
+                if(t.View==v&&e.NavigationId==t.NavigationId){t.HasSiteDocument=!e.IsErrorPage;t.Blocked=0;}
             };
             c.SourceChanged+=(_,_)=>{
-                if(t.View!=v)return;
+                if(t.View!=v||t.DownloadOnly)return;
                 if(Addresses.Http(c.Source))t.Url=c.Source;
                 else if(c.Source.StartsWith("blob:")||c.Source=="about:blank") t.Url=c.Source;
                 State();Dirty();
@@ -261,10 +264,15 @@ internal sealed partial class Browser:Form
                     t.Icon="data:image/png;base64,"+Convert.ToBase64String(ms.ToArray());State();
                 }catch{}
             };
-            c.NavigationCompleted+=(_,e)=>{
-                if(t.View!=v||!t.CompleteNavigation(e.NavigationId,e.IsSuccess,e.HttpStatusCode,e.WebErrorStatus))return;
-                t.GoogleBlocked=GoogleChallenge(c.Source,e.HttpStatusCode);
-                if(e.IsSuccess&&Addresses.Http(c.Source)){
+            c.NavigationCompleted+=async(_,e)=>{
+                var nav=e.NavigationId;var ok=e.IsSuccess;var status=e.HttpStatusCode;var reason=e.WebErrorStatus;
+                if(t.View!=v||nav!=t.NavigationId)return;
+                // Attachment handoffs frequently report a canceled navigation before DownloadStarting.
+                if(!ok&&status<400&&reason is CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.ConnectionReset or CoreWebView2WebErrorStatus.Disconnected)
+                    await Task.Delay(320);
+                if(!IsLive||closing||t.View!=v||!t.CompleteNavigation(nav,ok,status,reason))return;
+                t.GoogleBlocked=GoogleChallenge(c.Source,status);
+                if(ok&&Addresses.Http(c.Source)){
                     m.Visits++;
                     t.Title=Short(c.DocumentTitle,180);
                     if(!guest&&!m.On("noHistory")){
@@ -277,6 +285,10 @@ internal sealed partial class Browser:Form
             };
             c.NewWindowRequested+=(_,e)=>{
                 e.Handled=true;
+                if(e.Uri==MiniUrl){
+                    if(t.View==v&&(Active==t||Other==t))BeginInvoke(async()=>await MiniSignal(t));
+                    return;
+                }
                 if(e.IsUserInitiated&&Addresses.Http(e.Uri))BeginInvoke(()=>New(e.Uri));
             };
             c.WindowCloseRequested+=(_,_)=>BeginInvoke(()=>Remove(t));
@@ -286,9 +298,11 @@ internal sealed partial class Browser:Form
                     BeginInvoke(()=>{if(t.View==v){t.Drop();t.Error="Process stopped";State();}});
             };
             if(Program.Test)TestRoutes(c);
-            SetupProtection(c);
+            SetupProtection(t,c);
             WebDialogs(c);
-            c.DownloadStarting+=Download;
+            c.DownloadStarting+=(_,e)=>Download(t,c,e);
+            await PrepareVideo(t,c);
+            if(t.View!=v||!IsLive||closing)return;
             if(!guest){
                 // If this runtime cannot intercept the store button, keep the native toolbar action.
                 try{await c.AddScriptToExecuteOnDocumentCreatedAsync(StoreClick);}
@@ -330,6 +344,7 @@ internal sealed partial class Browser:Form
         if(Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
         bool current=t.Id==m.Active;
         if(split==t.Id)split="";
+        if(t==miniPage)SetMini(null);
         t.Drop();m.Tabs.Remove(t);
         var next=m.Tabs.Skip(i).FirstOrDefault(x=>x.Space==m.Space)??m.Tabs.LastOrDefault(x=>x.Space==m.Space);
         if(current){
@@ -340,7 +355,7 @@ internal sealed partial class Browser:Form
         }
         State(true);Dirty();LayoutViews();
     }
-    bool CanSleep(Page t)=>t!=Active&&t!=Other&&!t.Pin&&!t.Playing&&!t.Busy&&t.View!=null&&
+    bool CanSleep(Page t)=>t!=miniPage&&t!=Active&&t!=Other&&!t.Pin&&!t.Playing&&!t.Busy&&t.View!=null&&
         !m.Get("keep").Split([',',' ','\n'],StringSplitOptions.RemoveEmptyEntries).Any(h=>Uri.TryCreate(t.Url,UriKind.Absolute,out var uri) && (uri.Host==h||uri.Host.EndsWith("."+h,StringComparison.OrdinalIgnoreCase)));
     void Hibernate(bool force=false){
         int minutes=m.On("eco")?2:m.Num("sleep",20);

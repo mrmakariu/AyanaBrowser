@@ -12,6 +12,7 @@ internal sealed partial class Browser
         ["Ctrl+D"]="mark",["Ctrl+J"]="downloads",["Ctrl+H"]="history",["Ctrl+Shift+B"]="marks",
         ["Ctrl+K"]="palette",["Ctrl+Shift+A"]="tabs",["Ctrl+Shift+N"]="guest",["Ctrl+R"]="reload",
         ["F5"]="reload",["F11"]="full",["Alt+Left"]="back",["Alt+Right"]="forward",["Alt+Home"]="new",
+        ["Alt+B"]="toggleRail",["Alt+P"]="pip",
         ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="shot",["Ctrl+P"]="print"
     };
     void KeysDown(object? sender,KeyEventArgs e){
@@ -30,6 +31,7 @@ internal sealed partial class Browser
         if(cmd=="ready"){
             ready=true;State(true);idle.Start();Wallpaper();
             if(Program.Test){_=TestBrowser();return;}
+            if(!guest)_=LoadExtensionButtons();
             if(m.On("warm"))_=Engine();
             if(Program.UpdatedId is string updated){
                 Program.UpdatedId=null;
@@ -49,11 +51,15 @@ internal sealed partial class Browser
         switch(cmd){
             case "layout":
                 int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
+                if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
                 viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
+            case "extView":await OpenExtensionView(v,k=="options");return;
+            case "extClose":CloseExtensionView();return;
             case "note":m.Note=Short(v,100000);Dirty();return;
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
                 m.Prefs[k]=v;
+                if(k is "shield" or "hideAds")UpdateShield();
                 if(k=="gestures")gestures.Enabled=m.On(k);
                 if(k=="passwords"||k=="autofill")
                     foreach(var t in m.Tabs.Where(x=>x.Core!=null)){
@@ -87,6 +93,12 @@ internal sealed partial class Browser
         var a=Active;var c=a.Core;
         var t=m.Tabs.Find(p=>p.Id==v)??a;
         switch(cmd){
+            case "siteShield":
+                var host=ShieldHost(a.Url);
+                if(host==""||host!=v||!m.On("shield",true))return;
+                if(!m.Prefs.Remove("allowAds."+host))m.Prefs["allowAds."+host]="1";
+                UpdateShield();break;
+            case "toggleRail":m.Prefs["rail"]=m.On("rail",true)?"0":"1";break;
             case "min":WindowState=FormWindowState.Minimized;return;
             case "max":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
             case "exit":Close();return;
@@ -200,7 +212,7 @@ internal sealed partial class Browser
                 if(query!="")New("https://duckduckgo.com/?q="+Uri.EscapeDataString(query));
                 else New("https://duckduckgo.com/");
                 return;
-            case "extensions":case "install":case "toggleExt":case "delExt":await Extensions(cmd,v);return;
+            case "extensions":case "install":case "pinExt":case "toggleExt":case "delExt":await Extensions(cmd,v);return;
             case "permissions":case "resetPerm":await Permissions(v);return;
             case "jobs":case "pause":case "resume":case "cancel":case "reveal":Jobs(cmd,v);return;
             case "tasks":await Tasks();return;
@@ -219,8 +231,8 @@ internal sealed partial class Browser
                     else if(!await c.PrintToPdfAsync(dialog.FileName))throw new IOException("PDF");
                     Toast(T("Сохранено","Saved"),1);
                 }return;
-            case "pip":
-                if(c!=null&&await c.ExecuteScriptAsync("(()=>{const v=document.querySelector('video');if(!v)return false;v.requestPictureInPicture().catch(()=>{});return true})()")!="true")Toast(T("Нет доступного видео","Video unavailable"),3);return;
+            case "pip":await ToggleMini(a);return;
+            case "returnVideo":if(miniPage!=null&&m.Tabs.Contains(miniPage)){var videoPage=miniPage;SelectPage(videoPage);await ToggleMini(videoPage,true);}return;
             case "dev":c?.OpenDevToolsWindow();return;
             case "copy":if(v.Length>0){Clipboard.SetText(v);Toast(T("Скопировано","Copied"),1);}return;
             case "paste":Send(new{kind="paste",text=Short(Clipboard.GetText(),5000)});return;

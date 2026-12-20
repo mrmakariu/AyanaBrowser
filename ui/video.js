@@ -1,0 +1,142 @@
+// Runs in each site document. The button holds only a reference to its own video.
+(()=>{
+ 'use strict'
+ const slot=Symbol.for('ayana.player.v1')
+ if(window[slot]||!/^https?:$/.test(location.protocol))return
+ const en=__AYANA_EN__
+ const action='https://ayana.invalid/video-popout'
+ const videos=document.getElementsByTagName('video')
+ let target=null,host=null,button=null,label=null,fade=0,frame=0,x=0,y=0
+ let candidate=null,result='',attempt=0
+ const current=()=>document.pictureInPictureElement
+ const ready=v=>v.isConnected&&v.readyState>=1&&v.videoWidth>0&&v.videoHeight>0
+ const usable=v=>ready(v)&&!v.disablePictureInPicture&&!!document.pictureInPictureEnabled&&typeof v.requestPictureInPicture==='function'
+ const area=r=>Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top))
+ function probe(){
+  candidate=null
+  if(current())return 250000000
+  let best=0
+  for(const v of videos){
+   if(!usable(v))continue
+   const r=v.getBoundingClientRect()
+   if(r.width<2||r.height<2||getComputedStyle(v).visibility==='hidden')continue
+   const visible=area(r)
+   const score=1+Math.min(9000000,Math.round(visible))+(visible>0?10000000:0)+
+      (!v.paused&&!v.ended?50000000:0)+(!v.muted&&v.volume>0?1000000:0)
+   if(score>best){candidate=v;best=score}
+  }
+  if(best)return best
+  if([...videos].some(v=>ready(v)&&!usable(v)))return -2
+  return videos.length?-1:0
+ }
+ function run(leave,clicked=false){
+  const v=candidate
+  candidate=null
+  const serial=++attempt
+  result='pending'
+  const finish=status=>{
+   if(serial!==attempt)return
+   result=status
+   if(status==='gesture'&&v){
+    const r=v.getBoundingClientRect()
+    x=Math.max(0,r.left)+Math.min(r.width,innerWidth)/2
+    y=Math.max(0,r.top)+Math.min(r.height,innerHeight)/2
+    update()
+    if(target===v){clearTimeout(fade);fade=setTimeout(hide,6500)}
+   }
+   if(clicked&&v?.isConnected)window.open(action,'_blank')
+  }
+  try{
+   if(current())document.exitPictureInPicture().then(()=>finish('off'),()=>finish('failed'))
+   else if(leave)finish('off')
+   else if(!v||!ready(v))finish('waiting')
+   else if(!usable(v))finish('blocked')
+   else v.requestPictureInPicture().then(()=>finish(current()?'on':'off'),err=>
+     finish(err.name==='NotAllowedError'?'gesture':['NotSupportedError','SecurityError'].includes(err.name)?'blocked':'failed'))
+  }catch{finish('failed')}
+  return result
+ }
+ Object.defineProperty(window,slot,{value:Object.freeze({probe,run,status:()=>result})})
+ if(!document.pictureInPictureEnabled||!window.HTMLVideoElement?.prototype.requestPictureInPicture)return
+ function hide(){
+  clearTimeout(fade)
+  if(frame){cancelAnimationFrame(frame);frame=0}
+  if(host)host.remove()
+  target=null
+ }
+ function refresh(){
+  if(!button)return
+  const returning=!!current()
+  const caption=returning?(en?'Back to tab':'Вернуть во вкладку'):(en?'Pop out video':'Мини-плеер')
+  label.textContent=caption
+  button.title=caption+' · Alt+P'
+  button.setAttribute('aria-label',caption)
+ }
+ function create(){
+  host=document.createElement('span')
+  host.setAttribute('data-ayana-mini','')
+  for(const [k,v] of Object.entries({all:'initial',position:'fixed',display:'block',width:'max-content',height:'32px',
+   transform:'translateX(-50%)','z-index':'2147483647','pointer-events':'auto',isolation:'isolate'}))host.style.setProperty(k,v,'important')
+  const root=host.attachShadow({mode:'closed'})
+  button=document.createElement('button')
+  button.type='button'
+  Object.assign(button.style,{display:'inline-flex',alignItems:'center',height:'32px',padding:'0 13px 0 11px',gap:'8px',
+   background:'rgba(28,24,34,.93)',border:'1px solid rgba(255,187,214,.4)',borderRadius:'18px',color:'#fff6fa',
+   font:'600 12px "Segoe UI",sans-serif',whiteSpace:'nowrap',cursor:'pointer',boxShadow:'0 3px 14px #0005',
+   transition:'background .13s',userSelect:'none',direction:'ltr'})
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('width','18');svg.setAttribute('height','18')
+  const icon=document.createElementNS(ns,'path')
+  icon.setAttribute('d','M21 10V6Q21 4 19 4H5Q3 4 3 6V16Q3 18 5 18H9M13 13H21V20H13Z')
+  icon.setAttribute('fill','none');icon.setAttribute('stroke','#ff95bc')
+  icon.setAttribute('stroke-width','2');icon.setAttribute('stroke-linejoin','round');icon.setAttribute('stroke-linecap','round')
+  svg.append(icon)
+  label=document.createElement('span')
+  button.append(svg,label);root.append(button);refresh()
+  button.onpointerenter=()=>{clearTimeout(fade);button.style.background='#493040'}
+  button.onpointerleave=()=>{button.style.background='rgba(28,24,34,.93)';fade=setTimeout(hide,1600)}
+  button.onpointerdown=e=>e.stopPropagation()
+  button.onclick=e=>{
+   e.preventDefault();e.stopPropagation()
+   if(!e.isTrusted||!target||!usable(target))return
+   candidate=target
+   hide()
+   // Request the player in the same gesture, including in cross-origin frames.
+   run(false,true)
+  }
+ }
+ function update(){
+  frame=0
+  if(document.hidden||document.fullscreenElement||!videos.length){hide();return}
+  let video=null,rect,rank=0
+  for(const v of videos){
+   if(!usable(v))continue
+   const r=v.getBoundingClientRect()
+   if(r.width<210||r.height<110||x<r.left||x>r.right||y<r.top||y>r.bottom||area(r)<15000)continue
+   if(getComputedStyle(v).visibility==='hidden')continue
+   const weight=area(r)+(v.paused?0:100000000)
+   if(weight>rank){rank=weight;video=v;rect=r}
+  }
+  if(!video){hide();return}
+  if(!host)create()
+  if(target!==video)refresh()
+  target=video
+  const left=(Math.max(0,rect.left)+Math.min(innerWidth,rect.right))/2
+  const top=Math.max(0,rect.top)+12
+  if(top+35>Math.min(innerHeight,rect.bottom)){hide();return}
+  if(host.style.left!==Math.round(left)+'px')host.style.setProperty('left',Math.round(left)+'px','important')
+  if(host.style.top!==Math.round(top)+'px')host.style.setProperty('top',Math.round(top)+'px','important')
+  if(!host.isConnected)document.documentElement.append(host)
+  clearTimeout(fade);fade=setTimeout(hide,2000)
+ }
+ window.addEventListener('pointermove',e=>{
+  if(e.target===host||!e.isTrusted||e.pointerType==='touch'||(!videos.length&&!host))return
+  x=e.clientX;y=e.clientY
+  if(!frame)frame=requestAnimationFrame(update)
+ },{capture:true,passive:true})
+ window.addEventListener('pointerout',e=>{if(!e.relatedTarget)hide()},true)
+ for(const name of ['scroll','resize','pagehide','fullscreenchange','visibilitychange'])window.addEventListener(name,hide,{capture:true,passive:true})
+ document.addEventListener('enterpictureinpicture',refresh,true)
+ document.addEventListener('leavepictureinpicture',refresh,true)
+})()

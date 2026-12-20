@@ -9,16 +9,42 @@ internal sealed partial class Browser
 {
     const string FixtureUrl="https://test.ayana.invalid/";
     const string StoreFixture="https://chromewebstore.google.com/detail/ayana-test/";
-    static void TestRoutes(CoreWebView2 core){
+    void TestRoutes(CoreWebView2 core){
+        const string embedded="https://embedded.ayana.invalid/sample";
+        core.AddWebResourceRequestedFilter(embedded,CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
+        core.WebResourceRequested+=(_,e)=>{
+            if(e.Request.Uri!=embedded)return;
+            var content=Encoding.UTF8.GetBytes("""
+                <!doctype html><meta charset="utf-8"><video muted autoplay playsinline></video>
+                <script>
+                const v=document.querySelector('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+                canvas.width=400;canvas.height=225;ctx.fillStyle='#594265'
+                setInterval(()=>ctx.fillRect(0,0,400,225),90)
+                v.srcObject=canvas.captureStream(10)
+                </script>
+                """);
+            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
+        };
         core.AddWebResourceRequestedFilter(StoreFixture+"*",CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
         core.WebResourceRequested+=(_,e)=>{
             if(!e.Request.Uri.StartsWith(StoreFixture,StringComparison.Ordinal))return;
             var content=Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Store fixture</title><button style='width:200px;height:60px' onclick='document.title=123'>Установить</button>");
             e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
         };
+        core.DownloadStarting+=(_,e)=>{
+            var target=e.DownloadOperation.Uri;
+            if(target!=FixtureUrl+"attachment"&&target!=FixtureUrl+"direct")return;
+            e.ResultFilePath=Path.Combine(dir,target.EndsWith("direct")?"ayana-direct.txt":"ayana-sample.txt");
+            e.Handled=true;
+        };
         core.AddWebResourceRequestedFilter(FixtureUrl+"*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested+=(_,e)=>{
             if(!e.Request.Uri.StartsWith(FixtureUrl))return;
+            if(e.Request.Uri==FixtureUrl+"attachment"||e.Request.Uri==FixtureUrl+"direct"){
+                e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream("Ayana download test"u8.ToArray()),200,"OK",
+                    "Content-Length: 19\r\nContent-Disposition: attachment; filename=\"ayana-sample.txt\"\r\nContent-Type: application/octet-stream");
+                return;
+            }
             var content=Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Ayana web test</title><article style='height:700px'>Local page "+new Uri(e.Request.Uri).AbsolutePath+"</article><script>localStorage.setItem('test','session');document.cookie='ayana=1;SameSite=Strict;Secure'</script>");
             e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
         };
@@ -189,11 +215,17 @@ internal sealed partial class Browser
             await Until(()=>m.Active!=tab);
             Check(m.Tabs.Count==2,"UI command: new tab");Remove(Active);
             var extDir=Path.Combine(dir,"Extension");Directory.CreateDirectory(extDir);
-            File.WriteAllText(Path.Combine(extDir,"manifest.json"),"""{"manifest_version":3,"name":"Ayana Smoke","version":"1.0","content_scripts":[{"matches":["https://test.ayana.invalid/*"],"js":["ok.js"]}]}""");
+            File.WriteAllText(Path.Combine(extDir,"manifest.json"),"""{"manifest_version":3,"name":"Ayana Smoke","version":"1.0","action":{"default_popup":"popup.html"},"options_page":"settings.html","content_scripts":[{"matches":["https://test.ayana.invalid/*"],"js":["ok.js"]}]}""");
+            File.WriteAllText(Path.Combine(extDir,"popup.html"),"""<button>Test</button><script src="panel.js"></script>""");
+            File.WriteAllText(Path.Combine(extDir,"settings.html"),"<b>Settings</b>");
+            File.WriteAllText(Path.Combine(extDir,"panel.js"),"document.querySelector('button').onclick=()=>document.title='Clicked'");
             File.WriteAllText(Path.Combine(extDir,"ok.js"),"document.documentElement.dataset.ayanaExtension='passed'");
             var profile=await Profile();
             var ext=await profile.AddBrowserExtensionAsync(extDir);
             Check(ext.IsEnabled,"MV3 install");
+            await Extensions("extensions","");
+            Check(extensionEntries.TryGetValue(ext.Id,out var priorEntry)&&priorEntry.Popup=="popup.html"&&priorEntry.Options=="settings.html","Find controls of an older extension without a stored folder");
+            m.ExtensionFolders[ext.Id]=extDir;
             var timing=Stopwatch.StartNew();
             Navigate(FixtureUrl+"one");await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
             Program.Report("MEASURE local navigation (ms)="+timing.ElapsedMilliseconds);
@@ -206,6 +238,9 @@ internal sealed partial class Browser
             Check(Active.View!.Left==viewport.Left&&Active.View.Right==viewport.Right,"Settings drawer and site alignment");
             await core.ExecuteScriptAsync("show()");
             await Until(()=>Active.View!.Width==oldWidth);
+            await TestRailAndPlayer();
+            await CheckDownload();await CheckShield();
+            await CheckButtons(ext.Id,true);
             Navigate(FixtureUrl+"back");
             await Until(()=>!Active.Busy&&Active.Url.EndsWith("back")&&Active.Core.CanGoBack);
             await Command("back","");
