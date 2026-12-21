@@ -12,9 +12,11 @@ internal sealed partial class Browser
     const string StoreFixture="https://chromewebstore.google.com/detail/ayana-test/";
     const string ShortsFixture="https://www.youtube.com/shorts/ayana-local-feed";
     static void ShortsRoute(CoreWebView2 core){
+        bool offline=Environment.GetEnvironmentVariable("AYANA_SHORTS_LIVE")!="1";
+        if(offline)core.AddWebResourceRequestedFilter(ShortsHome,CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
         core.AddWebResourceRequestedFilter(ShortsFixture,CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
         core.WebResourceRequested+=(_,e)=>{
-            if(e.Request.Uri!=ShortsFixture)return;
+            if(e.Request.Uri!=ShortsFixture&&!(offline&&e.Request.Uri==ShortsHome))return;
             var bytes=Encoding.UTF8.GetBytes("""
                 <!doctype html><meta charset="utf-8"><title>Shorts fixture</title>
                 <style>body{margin:0}video{display:block;width:100%;height:100vh;background:#160e12}</style>
@@ -24,7 +26,14 @@ internal sealed partial class Browser
                 </ytd-shorts>
                 <script>
                 const v=document.querySelector('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+                if(location.pathname==='/shorts/')history.replaceState({},'','/shorts/ayana-local-feed')
                 window.index=1
+                window.finish=()=>{v.dispatchEvent(new Event('ended'));v.dispatchEvent(new Event('ended'))}
+                window.mockTime=t=>{
+                  Object.defineProperty(v,'duration',{value:10,configurable:true})
+                  Object.defineProperty(v,'currentTime',{value:t,configurable:true})
+                  v.dispatchEvent(new Event('timeupdate'))
+                }
                 canvas.width=270;canvas.height=480
                 function move(delta){window.index+=delta;history.pushState({},'', '/shorts/ayana-local-'+window.index)}
                 setInterval(()=>{ctx.fillStyle='#653250';ctx.fillRect(0,0,270,480);ctx.fillStyle='#ffeeff';ctx.font='36px sans-serif';ctx.fillText('Short '+window.index,70,230)},75)
@@ -33,6 +42,49 @@ internal sealed partial class Browser
                 """);
             e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
         };
+    }
+    async Task TestLiveShorts(){
+        var shell=ui.CoreWebView2;
+        await shell.ExecuteScriptAsync("document.querySelector('#rail [data-panel=shortsSide]').click()");
+        await Until(()=>shortsSidePage?.Core!=null,30000);
+        var page=shortsSidePage!;
+        var site=page.Core!;
+        site.IsMuted=true;
+        const string visible="""
+            [...document.querySelectorAll('video')].filter(v=>v.readyState>=2&&v.getBoundingClientRect().height>0&&v.getBoundingClientRect().top<innerHeight*.6&&v.getBoundingClientRect().bottom>innerHeight*.4).sort((a,b)=>a.paused-b.paused)[0]
+            """;
+        for(int i=0;i<80;i++){
+            await Task.Delay(750);
+            if(i%8==4)Program.Report("Live feed "+await site.ExecuteScriptAsync("({path:location.pathname.split('/')[1],player:!!document.querySelector('ytd-shorts'),videos:[...document.querySelectorAll('video')].map(v=>({r:v.readyState,p:v.paused,t:Math.round(v.currentTime),y:Math.round(v.getBoundingClientRect().top),h:v.clientHeight,error:v.error?.code}))})")+" "+page.Error+" busy="+page.Busy+" clip="+IsShorts(page.Url));
+            if(!page.Busy&&IsShorts(page.Url)&&await site.ExecuteScriptAsync("!!("+visible+")")=="true")break;
+            if(i==32||i==78){
+                var status=await site.ExecuteScriptAsync("""
+                  (()=>{const v=[...document.querySelectorAll('video')].find(v=>v.clientHeight)
+                    return {message:document.querySelector('.ytp-error-content-wrap,.ytp-error,.yt-playability-error-supported-renderers,yt-playability-error-supported-renderers')?.textContent?.trim().slice(0,125),
+                      media:!!v?.currentSrc, state:v?.networkState,dialog:!!document.querySelector('[role=dialog]:not([hidden])')}
+                  })()
+                  """);
+                Program.Report("YouTube status "+status);
+                if(i==32&&IsShorts(page.Url)&&status.Contains("\"state\":0"))
+                    await shell.ExecuteScriptAsync("$('#body [data-v=down]').click()");
+            }
+        }
+        Check(page.View!.Visible&&page.Error==""&&IsShorts(page.Url)&&await site.ExecuteScriptAsync("!!("+visible+")")=="true","Live Shorts feed loads in the sidebar");
+        await shell.ExecuteScriptAsync("document.querySelector('#body [data-pref=autoShorts]').click()");
+        await Until(()=>m.On("autoShorts"));await Task.Delay(900);
+        var url=page.Url;
+        Program.Report("Live player "+await site.ExecuteScriptAsync("(()=>{const v="+visible+"; if(!v||!Number.isFinite(v.duration)||v.closest('.ad-showing'))return false;v.muted=true;v.play().catch(()=>{});v.currentTime=Math.max(0,v.duration-2.5);return {duration:v.duration,loop:v.loop,width:v.clientWidth,height:v.clientHeight}})()"));
+        for(int i=0;i<60&&url==page.Url;i++)await Task.Delay(250);
+        Program.Report("Player after "+await site.ExecuteScriptAsync("(()=>{const v="+visible+";return v&&{time:v.currentTime,paused:v.paused,ended:v.ended}})()"));
+        Check(IsShorts(page.Url)&&page.Url!=url,"Live Shorts feed advances after a playing clip");
+        bool playing=false;
+        for(int i=0;i<50&&!playing;i++){
+            await Task.Delay(350);
+            playing=await site.ExecuteScriptAsync("(()=>{const v="+visible+";return !!v&&!v.paused&&v.currentTime>0})()")=="true";
+        }
+        Check(playing,"Next visible Short starts playing");
+        await shell.ExecuteScriptAsync("show()");
+        await Until(()=>shortsSidePage==null);
     }
     async Task TestShorts(){
         var original=Active;
@@ -66,6 +118,79 @@ internal sealed partial class Browser
         shortsWindow!.Close();await Task.Delay(250);
         Check(page.View.Parent==this&&shortsPage==null&&miniPage==null&&!IsShorts("https://www.youtube.com.fake/shorts/test"),"Closing Shorts window restores the original controller");
         Remove(page);SelectPage(original);await Task.Delay(200);
+        await TestShortsSide();
+    }
+    async Task TestShortsSide(){
+        var shell=ui.CoreWebView2;
+        var prior=Active;
+        var count=m.Tabs.Count;
+        var before=prior.View?.Bounds;
+        const string rail="document.querySelector('#rail [data-panel=shortsSide]').click()";
+        await shell.ExecuteScriptAsync(rail);
+        await Until(()=>shortsSidePage?.Core!=null&&shortsSidePage.Title=="Shorts fixture"&&!shortsSidePage.Busy&&shortsSidePage.View!.Visible,30000);
+        var feed=shortsSidePage!;var site=feed.Core!;
+        for(int i=0;i<70&&await site.ExecuteScriptAsync("v.readyState>=2")!="true";i++)await Task.Delay(100);
+        Check(Active==prior&&prior.View?.Bounds==before&&m.Tabs.Count==count&&feed.View!.Bounds==sideBox&&overlay.Contains(sideBox)&&sidePage==feed,"Shorts rail opens alongside the current page with no tab or page resize");
+        Check(!m.On("autoShorts")&&await shell.ExecuteScriptAsync("!$('#body [data-pref=autoShorts]').checked&&$('#drawer').classList.contains('leftDrawer')")=="true","Auto-scroll defaults off on the rail side");
+        await site.ExecuteScriptAsync("mockTime(9.8);finish()");await Task.Delay(420);
+        Check(await site.ExecuteScriptAsync("window.index===1")=="true","No automatic advance while disabled");
+        await shell.ExecuteScriptAsync("$('#body [data-pref=autoShorts]').click()");
+        await Until(()=>m.On("autoShorts"));await Task.Delay(350);
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(500);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Two ended notifications advance the sidebar once");
+        await site.ExecuteScriptAsync("mockTime(9.9);mockTime(0.02)");await Task.Delay(500);
+        Check(await site.ExecuteScriptAsync("window.index===3")=="true","Loop wrap advances one Short without an ended event");
+        await site.ExecuteScriptAsync("v.pause();mockTime(9.9);mockTime(0.1)");await Task.Delay(330);
+        Check(await site.ExecuteScriptAsync("window.index===3")=="true","Paused Shorts do not auto-scroll");
+        await site.ExecuteScriptAsync("v.play();document.body.classList.add('ad-showing')");await Task.Delay(250);
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(400);
+        Check(await site.ExecuteScriptAsync("document.body.classList.remove('ad-showing');window.index===3")=="true","Ignore ad playback in Shorts");
+        await shell.ExecuteScriptAsync("$('#body [data-v=up]').click()");await Task.Delay(510);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts sidebar previous button");
+        using(var screenshot=File.Create(Path.Combine(AppContext.BaseDirectory,"shorts-sidebar.png")))
+            await shell.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,screenshot);
+        await shell.ExecuteScriptAsync("$('#panelHead [data-cmd=shortsTab]').click()");
+        await Until(()=>shortsSidePage==null&&Active==feed&&sidePage==null);
+        await Task.Delay(420);
+        Check(m.Tabs.Count==count+1&&feed.Core==site&&feed.View!.Visible&&await shell.ExecuteScriptAsync("!panel&&$('#addressTools [data-cmd=toggleShortsAuto]').getAttribute('aria-pressed')==='true'")=="true","Open sidebar feed as a regular tab with its original controller and preference");
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(470);
+        Check(await site.ExecuteScriptAsync("window.index===3")=="true","Auto-scroll works in an ordinary tab");
+        SelectPage(prior);await Task.Delay(600);
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(400);
+        Check(await site.ExecuteScriptAsync("document.hidden&&window.index===3")=="true","A hidden tab cannot change the feed");
+        SelectPage(feed);await Task.Delay(350);await ToggleMini(feed);await Task.Delay(400);
+        Check(shortsAutoBox?.Checked==true&&miniPage==feed,"Shorts mini-player reflects the shared preference");
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(450);
+        Check(await site.ExecuteScriptAsync("window.index===4")=="true","Shorts mini-player advances on playback end");
+        ReturnShorts();await Task.Delay(300);
+        await shell.ExecuteScriptAsync("$('#addressTools [data-cmd=toggleShortsAuto]').click()");
+        await Until(()=>!m.On("autoShorts"));await Task.Delay(250);
+        await site.ExecuteScriptAsync("finish()");await Task.Delay(350);
+        Check(await site.ExecuteScriptAsync("window.index===4")=="true","Disable auto-scroll in the address bar without a reload");
+        SelectPage(prior);Remove(feed);
+        await shell.ExecuteScriptAsync(rail);
+        await Until(()=>shortsSidePage?.Core!=null&&shortsSidePage.Title=="Shorts fixture"&&!shortsSidePage.Busy,30000);
+        var next=shortsSidePage!;
+        var real=next.Core!;
+        SetAutoShorts(true);
+        // Record this test canvas as finite WebM. Exercise the native ended
+        // event without changing any media properties on this new document.
+        await real.ExecuteScriptAsync("""
+            (()=>{const recording=new MediaRecorder(v.srcObject,{mimeType:'video/webm;codecs=vp8'})
+              recording.ondataavailable=event=>{
+                v.srcObject=null
+                v.addEventListener('ended',()=>window.didEnd=true,{once:true})
+                v.src=URL.createObjectURL(event.data);v.play()
+              }
+              recording.start();setTimeout(()=>recording.stop(),1500)
+            })()
+            """);
+        for(int i=0;i<120&&await real.ExecuteScriptAsync("window.didEnd&&window.index===2")!="true";i++)await Task.Delay(100);
+        Check(await real.ExecuteScriptAsync("window.didEnd&&v.ended&&window.index===2")=="true","Real WebM playback end advances one Short");
+        SetAutoShorts(false);
+        await shell.ExecuteScriptAsync(rail);await Until(()=>shortsSidePage==null);
+        Check(next.View==null&&sidePage==null&&Active==prior&&m.Tabs.Count==count,"Dismissing Shorts frees the player and retains the original tab");
+        m.Prefs.Remove("autoShorts");State(true);
     }
     void TestRoutes(CoreWebView2 core){
         ShortsRoute(core);
@@ -274,6 +399,9 @@ internal sealed partial class Browser
             }
             if(Environment.GetEnvironmentVariable("AYANA_TRANSLATION_TEST")=="1"){
                 await TestHistoryIcons();await TestLongTranslations();Program.Report("DONE TRANSLATIONS");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_SHORTS_LIVE")=="1"){
+                await TestLiveShorts();Program.Report("DONE LIVE SHORTS");return;
             }
             if(Environment.GetEnvironmentVariable("AYANA_SHORTS_TEST")=="1"){
                 await TestShorts();Program.Report("DONE SHORTS");return;

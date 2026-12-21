@@ -26,6 +26,16 @@
 #musicHelp{border-bottom:1px solid var(--line);font-size:12px}
 #musicHost{font-size:12px;color:var(--muted);padding:0 6px 8px}
 #musicSpace{flex:1;min-height:0;background:#141414}
+#drawer.shortsPane{width:min(390px,52vw);padding-bottom:0}
+#drawer.shortsPane #panelHead{padding:9px 5px 9px 10px;gap:6px;font-size:15px}
+.shortsPane #panelHead>svg{width:21px;height:21px}
+#drawer.shortsPane #body{display:flex;flex-direction:column;overflow:hidden;padding:0}
+#shortsSpace{flex:1;min-height:0;background:#101014;display:grid;place-items:center}
+#shortsSpace p{padding:20px;text-align:center}
+.shortsControls{display:flex;align-items:center;gap:6px;padding:8px 5px 9px}
+.shortsControls .toggle{font-weight:600;flex:1;font-size:13px;margin-right:5px}
+.shortsControls button{background:var(--field);border:1px solid var(--line);border-radius:50%}
+.shortsControls button:hover{background:var(--tint);color:var(--a)}
 .listTrack .row svg{color:#39bb75}
 .musicWide #body{padding:0 10px 8px}
 .musicWide .songBox{display:none}

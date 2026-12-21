@@ -246,7 +246,7 @@ internal sealed partial class Browser:Form
         var a=Active;
         var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?T(" · Инкогнито"," · Incognito"):" · "+name);
         if(Text!=caption)Text=caption;
-        Send(new{kind="state",name,guest,mini=miniPage?.Id,shorts=shortsPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationShown,hasTranslation=a.TranslationKey!="",hideTranslation=a.TranslationHidden,offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,shorts=shortsPage?.Id,shortsActive=IsShortsRoute(a.Url),shortSideFailed=shortsSidePage is {Error.Length:>0},loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationShown,hasTranslation=a.TranslationKey!="",hideTranslation=a.TranslationHidden,offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
@@ -265,7 +265,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
-        ReturnShorts();ResetPreviews();CloseExtensionView();StopMusic();StopTelegram();CloseNotices();
+        ReturnShorts();ResetPreviews();CloseExtensionView();SetShortsSide(false);StopMusic();StopTelegram();CloseNotices();
         foreach(var turn in chatRequests.Values.ToArray())turn.Cancel();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
@@ -305,7 +305,7 @@ internal sealed partial class Browser:Form
     void LayoutViews(){
         if(!IsLive)return;
         var a=Active;var b=Other;
-        PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();LayoutTelegram();
+        PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();LayoutTelegram();LayoutShortsSide();
         foreach(var t in m.Tabs){
             if(t==shortsPage||t.View is not {} v)continue;
             bool side=t==sidePage&&t!=a&&t!=b&&sideBox.Width>0&&sideBox.Height>0;
@@ -354,7 +354,7 @@ internal sealed partial class Browser:Form
     Task<WebView2>? creatingService;
     async Task<CoreWebView2Profile> Profile(){
         var active=m.Tabs.FirstOrDefault(x=>x.Core!=null)?.Core;
-        active??=telegramPage?.Core??musicPage?.Core;
+        active??=telegramPage?.Core??musicPage?.Core??shortsSidePage?.Core;
         if(active!=null)return active.Profile;
         if(service!=null)return service.CoreWebView2.Profile;
         var pendingService=creatingService??=CreateView();
@@ -375,7 +375,7 @@ internal sealed partial class Browser:Form
             var v=service;
             service=null;
             v??=await CreateView();
-            if(!IsLive||(t!=musicPage&&t!=telegramPage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
+            if(!IsLive||(t!=musicPage&&t!=telegramPage&&t!=shortsSidePage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
             t.View=v;
             v.KeyDown+=KeysDown;v.ZoomFactor=t.Zoom;
             v.GotFocus+=(_,_)=>{if(IsLive&&extensionPopup&&extensionView?.Visible==true&&t.View==v)Panel("");};
@@ -399,6 +399,16 @@ internal sealed partial class Browser:Form
             c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;SetMemory(t,CanSleep(t));State();}};
             c.NavigationStarting+=(_,e)=>{
                 if(t.View!=v)return;
+                if(t==shortsSidePage&&!IsShortsRoute(e.Uri)){
+                    e.Cancel=true;
+                    string target=e.Uri;
+                    if(e.IsUserInitiated&&Addresses.Http(target)){
+                        BeginInvoke(()=>{if(IsLive&&t==shortsSidePage){Send(new{kind="closeSide"});New(target);}});
+                    }else if(!t.HasSiteDocument){
+                        t.Error="Shorts unavailable";t.Busy=false;LayoutViews();State();
+                    }
+                    return;
+                }
                 if(t==telegramPage&&!IsTelegram(e.Uri)){
                     e.Cancel=true;
                     if(sidePage==t&&e.IsUserInitiated&&Addresses.Http(e.Uri)){
@@ -425,14 +435,19 @@ internal sealed partial class Browser:Form
             c.ContentLoading+=(_,e)=>{
                 if(t.View==v&&e.NavigationId==t.NavigationId){t.HasSiteDocument=!e.IsErrorPage;t.Blocked=0;}
             };
-            c.SourceChanged+=(_,_)=>{
+            c.SourceChanged+=(_,e)=>{
                 if(t.View!=v||t.DownloadOnly)return;
                 if(t==shortsPage){
                     if(!IsShorts(c.Source))BeginInvoke(()=>{if(t==shortsPage&&!IsShorts(t.Core?.Source))ReturnShorts();});
                 }
+                if(!e.IsNewDocument&&IsShortsRoute(t.Url)&&!IsShortsRoute(c.Source)){
+                    if(t==shortsSidePage)BeginInvoke(()=>{if(IsLive&&t==shortsSidePage)PromoteShorts();});
+                    else _=VideoEval(c,null,MiniScript+"autoShorts(false)");
+                }
                 if(Addresses.Http(c.Source)){t.Url=c.Source;t.ExtensionOwner="";}
                 else if(OwnPage(c.Source))t.Url=c.Source;
                 else if(c.Source.StartsWith("blob:")||c.Source=="about:blank") t.Url=c.Source;
+                if(!e.IsNewDocument)SyncShorts(t);
                 State();Dirty();
             };
             c.DocumentTitleChanged+=(_,_)=>{
@@ -462,7 +477,8 @@ internal sealed partial class Browser:Form
                     await Task.Delay(320);
                 if(!IsLive||closing||t.View!=v||!t.CompleteNavigation(nav,ok,status,reason))return;
                 t.GoogleBlocked=GoogleChallenge(c.Source,status);
-                if(ok&&t!=musicPage&&t!=telegramPage&&Addresses.Http(c.Source)){
+                if(ok)SyncShorts(t);
+                if(ok&&t!=musicPage&&t!=telegramPage&&t!=shortsSidePage&&Addresses.Http(c.Source)){
                     m.Visits++;
                     t.Title=Short(c.DocumentTitle,180);
                     if(!guest&&!m.On("noHistory")){
@@ -486,8 +502,11 @@ internal sealed partial class Browser:Form
                 e.Handled=true;
                 if(OwnPage(c.Source)&&ExtensionWindow(c,e,t.ExtensionOwner,extMarker,t))return;
                 if(e.Uri==ShortsSignal){
-                    if(t.View==v&&(Active==t||Other==t||t==shortsPage)&&e.IsUserInitiated&&IsShorts(c.Source))
-                        BeginInvoke(async()=>await PopShorts(t));
+                    if(t.View==v&&(Active==t||Other==t||t==shortsPage||t==shortsSidePage)&&e.IsUserInitiated&&IsShorts(c.Source))
+                        BeginInvoke(async()=>{
+                            if(t==shortsSidePage)PromoteShorts();
+                            await PopShorts(t);
+                        });
                     return;
                 }
                 if(e.Uri==MiniUrl){
@@ -579,6 +598,7 @@ internal sealed partial class Browser:Form
     void Remove(Page t,bool park=false,bool detaching=false){
         HideTabCard();
         if(t==musicPage){StopMusic();return;}
+        if(t==shortsSidePage){SetShortsSide(false);Send(new{kind="closeSide"});return;}
         if(t==telegramPage){StopTelegram();return;}
         if(t==sidePage){sidePage=null;Send(new{kind="closeSide"});}
         if(!m.Tabs.Contains(t))return;

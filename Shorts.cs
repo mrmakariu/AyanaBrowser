@@ -8,14 +8,64 @@ internal sealed partial class Browser
     Form? shortsWindow;
     Page? shortsPage;
     bool shortsChanging;
-    static bool IsShorts(string? url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)
+    const string ShortsHome="https://www.youtube.com/shorts/";
+    Page? shortsSidePage;
+    CheckBox? shortsAutoBox;
+    static bool IsShortsRoute(string? url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)
         &&uri.Scheme=="https"&&uri.IsDefaultPort&&uri.UserInfo==""
         &&uri.Host is "www.youtube.com" or "youtube.com" or "m.youtube.com"
-        &&uri.AbsolutePath.StartsWith("/shorts/",StringComparison.Ordinal)
-        &&uri.AbsolutePath.Length>8;
+        &&(uri.AbsolutePath=="/shorts"||uri.AbsolutePath.StartsWith("/shorts/",StringComparison.Ordinal));
+    static bool IsShorts(string? url)=>IsShortsRoute(url)&&new Uri(url!).AbsolutePath.Length>8;
 
-    async Task StepShort(int direction){
-        var page=shortsPage;
+    // Keep the feed out of the tab strip until the user promotes it. A closed
+    // sidebar never owns a playing video or an idle WebView.
+    void SetShortsSide(bool open){
+        if(!open){
+            var old=shortsSidePage;
+            if(old==null)return;
+            shortsSidePage=null;
+            if(sidePage==old)sidePage=null;
+            old.Drop();
+            State();
+        }else if(shortsSidePage==null&&!closing){
+            sidePage=shortsSidePage=new Page{Url=ShortsHome,Space=m.Space};
+            _=LoadPage(shortsSidePage,false);
+        }
+    }
+    void LayoutShortsSide(){
+        if(shortsSidePage?.View is not {} view)return;
+        bool show=sidePage==shortsSidePage&&sideBox.Width>0&&sideBox.Height>0&&shortsSidePage.Error=="";
+        if(show&&view.Bounds!=sideBox)view.Bounds=sideBox;
+        if(show&&!view.Visible)view.BringToFront();
+        if(view.Visible!=show)view.Visible=show;
+    }
+    void PromoteShorts(){
+        if(shortsSidePage is not {} page)return;
+        shortsSidePage=null;sidePage=null;
+        if(page.Core is {} core)_=VideoEval(core,null,MiniScript+"shorts(false)");
+        page.Space=m.Space;m.Tabs.Add(page);
+        Send(new{kind="closeSide"});
+        SelectPage(page);
+    }
+    void SyncShorts(Page page){
+        if(page.Core is not {} core||!IsShortsRoute(core.Source))return;
+        var compact=page==shortsSidePage?MiniScript+"shorts(true,true);":"";
+        _=VideoEval(core,null,compact+MiniScript+"autoShorts("+(m.On("autoShorts")?"true":"false")+")");
+    }
+    void SetAutoShorts(bool enabled){
+        m.Prefs["autoShorts"]=enabled?"1":"0";
+        foreach(var window in Siblings().Prepend(this)){
+            if(!ReferenceEquals(window.m.Prefs,m.Prefs))continue;
+            if(window.shortsAutoBox is {} box)box.Checked=enabled;
+            foreach(var page in window.m.Tabs)window.SyncShorts(page);
+            if(window.shortsSidePage is {} side)window.SyncShorts(side);
+            window.State(true);
+        }
+        Dirty();
+    }
+
+    async Task StepShort(int direction,Page? source=null){
+        var page=source??shortsPage;
         if(shortsChanging||page?.Core is not {} core||!IsShorts(core.Source))return;
         shortsChanging=true;
         try{
@@ -46,13 +96,14 @@ internal sealed partial class Browser
                 BackColor=Color.FromArgb(25,22,32),ForeColor=Color.White,
                 AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.SizableToolWindow,
                 StartPosition=FormStartPosition.Manual,MinimumSize=new Size(ScalePx(290),ScalePx(360)),
-                ClientSize=new Size(Math.Max(ScalePx(304),(height-ScalePx(46))*9/16),height),
+                ClientSize=new Size(Math.Max(ScalePx(304),(height-ScalePx(80))*9/16),height),
                 KeyPreview=true
             };
             shortsWindow=win;shortsPage=page;
             win.Location=Program.Test?new(-25000,-25000):new(screen.Right-win.Width-ScalePx(20),screen.Bottom-win.Height-ScalePx(20));
-            var bar=new TableLayoutPanel{Dock=DockStyle.Bottom,Height=ScalePx(48),ColumnCount=3,RowCount=1,Padding=new Padding(ScalePx(4))};
+            var bar=new TableLayoutPanel{Dock=DockStyle.Bottom,Height=ScalePx(80),ColumnCount=3,RowCount=2,Padding=new Padding(ScalePx(4))};
             bar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            bar.RowStyles.Add(new RowStyle(SizeType.Absolute,ScalePx(31)));
             void ActionButton(string name,string label,int width,Action run,bool primary=false){
                 bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,width));
                 var button=new Button{
@@ -73,6 +124,13 @@ internal sealed partial class Browser
                 if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
                 Activate();SelectPage(page);
             },true);
+            var autoBox=shortsAutoBox=new CheckBox{
+                Name="autoShorts",Text=T("Автолистание Shorts","Auto-scroll Shorts"),
+                Dock=DockStyle.Fill,Margin=new Padding(ScalePx(7),0,0,0),
+                ForeColor=Color.FromArgb(255,195,216),Checked=m.On("autoShorts"),Cursor=Cursors.Hand
+            };
+            autoBox.Click+=(_,_)=>SetAutoShorts(autoBox.Checked);
+            bar.Controls.Add(autoBox,0,1);bar.SetColumnSpan(autoBox,3);
             win.KeyDown+=(_,e)=>{
                 if(e.KeyCode!=Keys.Escape&&e.KeyData!=(Keys.Alt|Keys.P))return;
                 e.Handled=e.SuppressKeyPress=true;
@@ -99,7 +157,7 @@ internal sealed partial class Browser
 
     void ReturnShorts(bool closeWindow=true){
         if(shortsWindow is not {} window||shortsPage is not {} page)return;
-        shortsWindow=null;shortsPage=null;
+        shortsWindow=null;shortsPage=null;shortsAutoBox=null;
         if(miniPage==page){miniPage=null;miniFrame=null;miniWatch.Enabled=false;}
         if(page.View is {IsDisposed:false} view){
             if(page.Core is {} core)_=VideoEval(core,null,MiniScript+"shorts(false)");

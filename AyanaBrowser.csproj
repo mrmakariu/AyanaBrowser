@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>0.10.5</Version>
+    <Version>0.10.6</Version>
     <Company>AyanaBrowser</Company>
     <Product>AyanaBrowser</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

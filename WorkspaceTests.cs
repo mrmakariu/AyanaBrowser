@@ -71,8 +71,8 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("show('menu');document.querySelector('#body [data-v=spotify]').click()");
         await Until(()=>musicPage?.Core!=null&&musicPage.Title=="Spotify test"&&!musicPage.Busy);
         await MusicStatus();await Task.Delay(240);
-        Check(await Is("panel==='spotify'&&player.lists.length===2&&!!$('#rail [data-cmd=telegram]')&&!!$('#rail [data-panel=spotify]')")&&
-            !musicPage!.View!.Visible&&Active==home,"Spotify Web compact panel, two quick apps and playlist discovery");
+        Check(await Is("panel==='spotify'&&player.lists.length===2&&!!$('#rail [data-cmd=telegram]')&&!!$('#rail [data-panel=spotify]')&&!!$('#rail [data-panel=shortsSide]')")&&
+            !musicPage!.View!.Visible&&Active==home,"Spotify Web compact panel, three quick apps and playlist discovery");
         Check(await Is("$('#artwork img')?.naturalWidth>0&&$('#artwork img').src===player.covers[0]")&&
             !SpotifyArt("https://i.scdn.co.example.com/art")&&!SpotifyArt("http://i.scdn.co/image/test"),"Spotify cover renders only from approved HTTPS hosts");
         await musicPage!.Core!.ExecuteScriptAsync("document.querySelector('img').src='https://i.scdn.co/image/ayana-test-next'");

@@ -56,10 +56,68 @@
   }catch{finish('failed')}
   return result
  }
- const isFeed=()=>window===top&&location.protocol==='https:'&&/^(www\.|m\.)?youtube\.com$/.test(location.hostname)&&/^\/shorts\/[^/]+/.test(location.pathname)
+ const feedPage=()=>window===top&&location.protocol==='https:'&&!location.port&&/^(www\.|m\.)?youtube\.com$/.test(location.hostname)&&/^\/shorts(?:\/|$)/.test(location.pathname)
+ const isFeed=()=>feedPage()&&/^\/shorts\/[^/]+/.test(location.pathname)
  let feedStyle=null,lastStep=-Infinity
- function step(delta){
-  if(!feedStyle||!isFeed()||performance.now()-lastStep<300)return false
+ // A Short can either end normally or loop without firing "ended".
+ // Watch only the visible site's main player, with no background timer.
+ let autoEnabled=false,nearEnd=null,pendingNext=0,lastInput=-Infinity
+ function resetAuto(){
+  clearTimeout(pendingNext);pendingNext=0;nearEnd=null
+ }
+ function manualInput(){
+  lastInput=performance.now();resetAuto()
+ }
+ function currentShort(video){
+  if(!isFeed()||document.hidden||!video.isConnected||!video.videoWidth||
+     !Number.isFinite(video.duration)||video.duration<=0||video.closest('.ad-showing,.ad-interrupting,ytd-ad-slot-renderer'))return false
+  const reel=video.closest('ytd-reel-video-renderer,ytm-reel-item-renderer')
+  if(reel){
+   const active=document.querySelector('ytd-reel-video-renderer[is-active],ytm-reel-item-renderer[active]')
+   if(active&&active!==reel)return false
+  }
+  const rect=video.getBoundingClientRect()
+  return area(rect)>Math.min(rect.width*rect.height,innerWidth*innerHeight)*.45&&getComputedStyle(video).visibility==='visible'
+ }
+ function playback(event){
+  const v=event.target
+  if(!autoEnabled||!(v instanceof HTMLVideoElement)||document.hidden||!isFeed()||pendingNext)return
+  const at=v.currentTime,d=v.duration
+  const url=location.pathname
+  if(event.type!=='ended'){
+   if(!Number.isFinite(d)||!d||v.paused)return
+   if(event.type==='timeupdate'&&!v.seeking&&at>=d-Math.min(d*.45,Math.max(.7,v.playbackRate*.55))){
+    if(currentShort(v))nearEnd={v,url,at,source:v.currentSrc,d}
+    return
+   }
+   if(nearEnd?.v!==v)return
+   const prior=nearEnd
+   nearEnd=null
+   if(prior.url!==url||v.currentSrc!==prior.source||Math.abs(prior.d-d)>.25||
+      at>Math.min(.65,d*.4)||at>=prior.at||performance.now()-lastInput<550)return
+  }
+  if(!currentShort(v))return
+  nearEnd=null
+  const source=v.currentSrc
+  pendingNext=setTimeout(()=>{
+   pendingNext=0
+   if(!autoEnabled||location.pathname!==url||v.currentSrc!==source||!currentShort(v)||v.paused&&!v.ended)return
+   step(1,true)
+  },100)
+ }
+ function autoShorts(enabled){
+  const next=!!enabled&&isFeed()
+  if(next===autoEnabled)return
+  autoEnabled=next;resetAuto()
+  const listen=next?'addEventListener':'removeEventListener'
+  for(const name of ['timeupdate','seeking','ended'])document[listen](name,playback,true)
+  for(const name of ['pointerdown','keydown','wheel'])window[listen](name,manualInput,{capture:true,passive:true})
+  for(const name of ['visibilitychange','yt-navigate-start'])document[listen](name,resetAuto,true)
+  window[listen]('pagehide',resetAuto,true)
+ }
+ function step(delta,automatic=false){
+  if(!(feedStyle||automatic&&autoEnabled)||!isFeed()||performance.now()-lastStep<300)return false
+  resetAuto()
   lastStep=performance.now()
   const direction=delta<0?'up':'down'
   const controls=document.querySelectorAll('#navigation-button-'+direction+' button,button#navigation-button-'+direction+',#navigation-button-'+direction+' [role=button]')
@@ -92,14 +150,14 @@
     e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]'))return
   if(performance.now()-lastStep<300||step(e.key==='ArrowDown'?1:-1)){e.preventDefault();e.stopImmediatePropagation()}
  }
- function shorts(enable){
+ function shorts(enable,side=false){
   if(!enable){
    window.removeEventListener('wheel',wheel,true);window.removeEventListener('keydown',arrows,true)
    feedStyle?.remove();feedStyle=null;refresh();return true
   }
-  if(!isFeed())return false
+  if(!feedPage())return false
   if(feedStyle)return true
-  if(probe()<=0)return false
+  if(!side&&probe()<=0)return false
   candidate=null
   feedStyle=document.createElement('style')
   feedStyle.textContent='ytd-app #masthead-container,ytd-mini-guide-renderer,ytd-app #guide,ytm-mobile-topbar-renderer{display:none!important}ytd-app #page-manager{margin:0!important;padding:0!important}ytd-shorts{height:100vh!important;max-height:100vh!important}ytd-shorts #shorts-container{height:100%!important}ytd-shorts #navigation-button-up,ytd-shorts #navigation-button-down{display:none!important}'
@@ -107,7 +165,7 @@
   window.addEventListener('wheel',wheel,{capture:true,passive:false});window.addEventListener('keydown',arrows,true)
   refresh();return true
  }
- Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,status:()=>result})})
+ Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,autoShorts,status:()=>result})})
  if(!document.pictureInPictureEnabled||!window.HTMLVideoElement?.prototype.requestPictureInPicture)return
  function hide(){
   clearTimeout(fade)

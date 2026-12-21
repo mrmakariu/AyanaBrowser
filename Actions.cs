@@ -52,6 +52,9 @@ internal sealed partial class Browser
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
+            case "stepShorts":if(shortsSidePage is {} feed)await StepShort(v=="up"?-1:1,feed);return;
+            case "shortsTab":PromoteShorts();return;
+            case "reloadShorts":if(shortsSidePage!=null){SetShortsSide(false);SetShortsSide(true);LayoutViews();}return;
             case "telegramSide":await TelegramSide();return;
             case "telegram":OpenTelegram();return;
             case "previewOff":HideTabCard();return;
@@ -62,8 +65,10 @@ internal sealed partial class Browser
                 overlay=j.TryGetProperty("dx",out _)?new Rectangle(Px("dx")+ui.Left,Px("dy")+ui.Top,Px("dw"),Px("dh")):Rectangle.Empty;
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
                 sideBox=j.TryGetProperty("sx",out _)?new Rectangle(Px("sx")+ui.Left,Px("sy")+ui.Top,Px("sw"),Px("sh")):Rectangle.Empty;
-                if(sideBox.Width<=0){
-                    sidePage=null;
+                bool wantsShorts=j.TryGetProperty("shortsSide",out var sideFlag)&&sideFlag.ValueKind==JsonValueKind.True;
+                SetShortsSide(wantsShorts);
+                if(sideBox.Width<=0||wantsShorts){
+                    if(!wantsShorts)sidePage=null;
                     if(!KeepTelegram)StopTelegram();
                 }
                 musicBox=j.TryGetProperty("mx",out _)?new Rectangle(Px("mx")+ui.Left,Px("my")+ui.Top,Px("mw"),Px("mh")):Rectangle.Empty;
@@ -85,6 +90,7 @@ internal sealed partial class Browser
             case "note":m.Note=Short(v,100000);Dirty();return;
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
+                if(k=="autoShorts"){SetAutoShorts(v=="1");return;}
                 m.Prefs[k]=v;
                 if(k=="backgroundTelegram"&&!KeepTelegram&&sidePage!=telegramPage)StopTelegram();
                 if(k=="telegramAlerts"&&!m.On(k,true))CloseNotices();
@@ -311,7 +317,7 @@ internal sealed partial class Browser
         State(true);Dirty();
     }
     async Task Clear(bool exiting){
-        StopMusic();StopTelegram();CloseNotices();
+        SetShortsSide(false);StopMusic();StopTelegram();CloseNotices();
         ReturnShorts();
         foreach(var t in m.Tabs)t.Drop();
         translations.Clear();m.History.Clear();m.HistoryIcons.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";

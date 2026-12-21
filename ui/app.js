@@ -5,7 +5,7 @@ let S={}, D={prefs:{},quick:[],marks:[],todos:[],closed:[],history:[]}, A={},pan
 const g=(k,d='')=>D.prefs[k]??d, on=(k,d=false)=>g(k,d?'1':'0')==='1'
 const t=(ru,en)=>g('lang')==='en'?en:ru
 const esc=s=>String(s??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
-const ico=(name,cl='')=>name==='spotify'||name==='telegram'?logo({url:'https://'+name+'.com',title:name}):`<svg class="${cl}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`
+const ico=(name,cl='')=>name==='shorts'?shortsIcon():name==='spotify'||name==='telegram'?logo({url:'https://'+name+'.com',title:name}):`<svg class="${cl}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`
 const attrs=(cmd,v='')=>`data-cmd="${cmd}" data-v="${esc(v)}"`
 const b=(name,cmd,label,v='',cl='',off=false)=>`<button class="ico ${cl}" ${attrs(cmd,v)} title="${esc(label)}" aria-label="${esc(label)}" ${off?'disabled':''}>${ico(name)}</button>`
 const btn=(text,cmd,v='',cl='primary')=>`<button class="${cl}" ${attrs(cmd,v)}>${esc(text)}</button>`
@@ -29,8 +29,8 @@ function layout(){
  if(overlay&&drawer.matches('.settingsDrawer,.menuDrawer'))overlay.x=$('#workspace').getBoundingClientRect().left+drawer.offsetLeft
  const box=panel==='extensionView'?$('#body').getBoundingClientRect():null
  const music=panel==='spotify'&&musicOpen?$('#musicSpace')?.getBoundingClientRect():null
- const side=panel==='telegramSide'?$('#body').getBoundingClientRect():null
- const coords={dx:overlay?.x||0,dy:overlay?.y||0,dw:overlay?.width||0,dh:overlay?.height||0,sx:side?.x||0,sy:side?.y||0,sw:side?.width||0,sh:side?.height||0,mx:music?.x||0,my:music?.y||0,mw:music?.width||0,mh:music?.height||0,x:r.x,y:r.y,w:r.width,h:r.height,ex:box?.x||0,ey:box?.y||0,ew:box?.width||0,eh:box?.height||0}
+ const side=panel==='telegramSide'?$('#body').getBoundingClientRect():panel==='shortsSide'?$('#shortsSpace')?.getBoundingClientRect():null
+ const coords={shortsSide:panel==='shortsSide',dx:overlay?.x||0,dy:overlay?.y||0,dw:overlay?.width||0,dh:overlay?.height||0,sx:side?.x||0,sy:side?.y||0,sw:side?.width||0,sh:side?.height||0,mx:music?.x||0,my:music?.y||0,mw:music?.width||0,mh:music?.height||0,x:r.x,y:r.y,w:r.width,h:r.height,ex:box?.x||0,ey:box?.y||0,ew:box?.width||0,eh:box?.height||0}
  const key=JSON.stringify(coords)+devicePixelRatio
  if(key!==lastLayout){lastLayout=key;post('layout','','',coords)}
 }
@@ -51,7 +51,7 @@ function tab(x){
  return `<div class="tab ${[S.active,S.split].includes(x.id)?'active':''} ${x.asleep?'asleep':''}" draggable="false" data-id="${x.id}" ${attrs('select',x.id)} ${on('tabPreview',true)?'aria-label':'title'}="${esc((x.group?x.group+' · ':'')+title(x))}">${group}${fav(x)}<span class="cut grow">${esc(title(x))}</span>${S.mini===x.id?b('picture-in-picture-2','returnVideo',t('Вернуть видео во вкладку','Return video to tab'),x.id,'pink'):''}${x.pin?ico('pin'):''}${x.playing||x.muted?b(x.muted?'volume-x':'volume-2','mute',t('Звук','Sound'),x.id):''}${b('x','close',t('Закрыть','Close'),x.id)}</div>`
 }
 const labels=()=>({
- quickEdit:['pencil',t('Изменить плитку','Edit shortcut')],telegramSide:['telegram','Telegram Web'],spotify:['spotify','Spotify Web'],controls:['sliders-horizontal',t('Настроить браузер','Customize browser')],menu:['settings',t('Меню','Menu')],tabs:['panels-top-left',t('Вкладки','Tabs')],tab:['panel-top',t('Вкладка','Tab')],spaces:['layers',t('Пространства','Workspaces')],marks:['bookmark',t('Закладки','Bookmarks')],history:['rotate-ccw-clock',t('История','History')],downloads:['download',t('Загрузки','Downloads')],extensions:['puzzle',t('Расширения','Extensions')],settings:['settings-2',t('Настройки','Settings')],appearance:['palette',t('Оформление','Appearance')],profiles:['users',t('Профили','Profiles')],aya:['sparkles',t('Аяна','Ayana')],notes:['notebook-pen',t('Заметки','Notes')],tasks:['activity',t('Диспетчер задач','Task manager')],permissions:['shield-check',t('Разрешения сайтов','Site permissions')],sources:['import',t('Импорт и экспорт','Import and export')],palette:['command',t('Команды','Commands')],privacy:['shield',t('Конфиденциальность','Privacy')],split:['columns-2',t('Разделить экран','Split screen')],qr:['qr-code',t('QR-код','QR code')],reader:['book-open',t('Чтение','Reader')],quick:['layout-grid',t('Быстрый доступ','Quick access')],keys:['keyboard',t('Горячие клавиши','Shortcuts')],password:['key-round',t('Пароли','Passwords')],tools:['wrench',t('Инструменты','Tools')],calendar:['calendar-days',t('Календарь','Calendar')],closed:['rotate-ccw',t('Недавно закрытые','Recently closed')]
+ quickEdit:['pencil',t('Изменить плитку','Edit shortcut')],telegramSide:['telegram','Telegram Web'],shortsSide:['shorts','YouTube Shorts'],spotify:['spotify','Spotify Web'],controls:['sliders-horizontal',t('Настроить браузер','Customize browser')],menu:['settings',t('Меню','Menu')],tabs:['panels-top-left',t('Вкладки','Tabs')],tab:['panel-top',t('Вкладка','Tab')],spaces:['layers',t('Пространства','Workspaces')],marks:['bookmark',t('Закладки','Bookmarks')],history:['rotate-ccw-clock',t('История','History')],downloads:['download',t('Загрузки','Downloads')],extensions:['puzzle',t('Расширения','Extensions')],settings:['settings-2',t('Настройки','Settings')],appearance:['palette',t('Оформление','Appearance')],profiles:['users',t('Профили','Profiles')],aya:['sparkles',t('Аяна','Ayana')],notes:['notebook-pen',t('Заметки','Notes')],tasks:['activity',t('Диспетчер задач','Task manager')],permissions:['shield-check',t('Разрешения сайтов','Site permissions')],sources:['import',t('Импорт и экспорт','Import and export')],palette:['command',t('Команды','Commands')],privacy:['shield',t('Конфиденциальность','Privacy')],split:['columns-2',t('Разделить экран','Split screen')],qr:['qr-code',t('QR-код','QR code')],reader:['book-open',t('Чтение','Reader')],quick:['layout-grid',t('Быстрый доступ','Quick access')],keys:['keyboard',t('Горячие клавиши','Shortcuts')],password:['key-round',t('Пароли','Passwords')],tools:['wrench',t('Инструменты','Tools')],calendar:['calendar-days',t('Календарь','Calendar')],closed:['rotate-ccw',t('Недавно закрытые','Recently closed')]
 })
 const pb=(p,cl='')=>b(labels()[p][0],'panel',labels()[p][1],p,cl+(p===panel?' sel':''))
 paths.languages='<path d="M2 5h12M8 2v3M4 9l7 7M12 5c-1 6-5 10-10 13M12 22l5-13 5 13M14 18h6"/>'
@@ -62,7 +62,7 @@ const translateTarget=()=>select('translator',t('Способ перевода',
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.5')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.6')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function translationSwitch(){
@@ -354,7 +354,7 @@ function chromeUI(){
  update('#win',pb('tabs')+b('minus','min',t('Свернуть','Minimize'))+b(S.max?'copy':'square','max',t('Размер окна','Window size'))+b('x','exit',t('Закрыть окно','Close window')))
  update('#nav',(on('right')?'':railButton())+b('arrow-left','back',t('Назад','Back'),'','',!S.back)+b('arrow-right','forward',t('Вперёд','Forward'),'','',!S.forward)+b(A.busy?'x':'rotate-cw',A.busy?'stop':'reload',t('Обновить / Остановить','Reload / Stop'),'','',!A.url)+(on('homeBtn',true)?b('house','home',t('На главную','Home'),'','optional'):''))
  update('#secure',b(!A.url?'search':!A.error&&A.url.startsWith('https://')?'lock-keyhole':'triangle-alert','panel',t('Данные сайтов','Site data'),'permissions'))
- update('#addressTools',(S.split&&!on('splitBar',true)?b('panel-top','splitBar',t('Показать строку адресов','Show address strip')):'')+(A.url&&on('shotBtn',true)?b('camera','fullShot',t('Снимок всей страницы','Full page screenshot')+' · Ctrl+Shift+S'):'')+(A.url?b('picture-in-picture-2','pip',miniTitle()+' · Alt+P','',S.mini===A.id?'sel':''):'')+(S.split?b('arrow-left-right','swap',t('Обменять','Swap'))+b('columns-2','unsplit',t('Одна вкладка','Single view'),'','pink'):'')+(S.loginAvailable?btn(t('Заполнить вход','Fill login'),'vault','current','soft signIn'):S.hasVault&&A.url?b('key-round','vault',t('Мои аккаунты','My accounts'),'current'):'')+(A.zoom!==1?btn(Math.round(A.zoom*100)+'%','zoom','0','ico'):'')+b('bookmark','mark',t('В закладки','Bookmark')+' · Ctrl+D','',S.marked?'sel':'',!A.url))
+ update('#addressTools',(S.shortsActive?autoShortsButton():'')+(S.split&&!on('splitBar',true)?b('panel-top','splitBar',t('Показать строку адресов','Show address strip')):'')+(A.url&&on('shotBtn',true)?b('camera','fullShot',t('Снимок всей страницы','Full page screenshot')+' · Ctrl+Shift+S'):'')+(A.url?b('picture-in-picture-2','pip',miniTitle()+' · Alt+P','',S.mini===A.id?'sel':''):'')+(S.split?b('arrow-left-right','swap',t('Обменять','Swap'))+b('columns-2','unsplit',t('Одна вкладка','Single view'),'','pink'):'')+(S.loginAvailable?btn(t('Заполнить вход','Fill login'),'vault','current','soft signIn'):S.hasVault&&A.url?b('key-round','vault',t('Мои аккаунты','My accounts'),'current'):'')+(A.zoom!==1?btn(Math.round(A.zoom*100)+'%','zoom','0','ico'):'')+b('bookmark','mark',t('В закладки','Bookmark')+' · Ctrl+D','',S.marked?'sel':'',!A.url))
  update('#tools',shieldButton()+b('languages','translate',translateTitle()+' · Alt+T','',S.translating||S.translated?'sel':'',!A.url)+extButtons()+['extensions','downloads'].filter(x=>on(x+'Btn',true)).map(x=>pb(x,x==='extensions'?'':'optional')).join('')+`<button class="profile" data-panel="profiles" title="${esc(S.name)}">${S.guest?ico('venetian-mask'):esc(S.name.slice(0,1).toUpperCase())}</button>`+pb('menu')+(on('right')?railButton():''))
  if(searchBox&&lastActive!==A.id)hideSuggestions()
  const addr=$('#url')
@@ -738,6 +738,7 @@ function panelHTML(){
  }
  case 'tab':return h(title(x))+row('expand',t('В отдельное окно','Move to new window'),'detach',x.id)+row('pin',x.pin?t('Открепить','Unpin'):t('Закрепить','Pin'),'pin',x.id)+row('copy',t('Дублировать','Duplicate'),'duplicate',x.id)+row('volume-2',x.muted?t('Включить звук','Unmute'):t('Выключить звук','Mute'),'mute',x.id)+row('moon',t('Усыпить','Sleep'),'sleep',x.id)+(x.id!==A.id&&web&&x.url?row('columns-2',t('Открыть рядом','Open side by side'),'split',x.id):'')+row('x',t('Закрыть','Close'),'close',x.id)+h(t('Группа','Group'))+field('group',t('Название группы','Group name'),x.group)+btn(t('Сохранить','Save'),'group',x.id)+h(t('Переместить','Move to'))+S.spaces.map(s=>row('layers',s,'moveSpace',s)).join('')
  case 'spaces':return S.spaces.map(s=>`<div class="line">${row(s===S.space?'check':'layers',s,'space',s,S.tabs.filter(o=>o.space===s).length)}${S.spaces.length>1?b('trash','removeSpace',del,s):''}</div>`).join('')+h(t('Новое пространство','New workspace'))+field('spaceName',t('Название','Name'))+btn(add,'addSpace')
+ case 'shortsSide':return shortsPanel()
  case 'telegramSide':return p(t('Открываю Telegram Web…','Opening Telegram Web…'))
  case 'marks':return (web?row('languages',translateTitle(),'translate'):'')+filter()+pr('sources')+list(D.marks,'delMark')
  case 'history':return filter()+row('trash',t('Очистить историю','Clear history'),'clearHistory')+p(t('Последние 500 посещений','Last 500 visits'))+historyRows()
@@ -793,6 +794,7 @@ function drawPanel(reset=false){
  if(panel==='extensionView'){extHeader();return}
  let scroll=reset?0:$('#body').scrollTop
  $('#panelHead').innerHTML=ico(labels()[panel][0])+`<span class="grow">${labels()[panel][1]}</span>`+b('x','dismiss',t('Закрыть','Close'))
+ if(panel==='shortsSide')$('#panelHead').innerHTML=shortsIcon()+'<span class="grow cut">YouTube Shorts</span>'+b('rotate-cw','reloadShorts',t('Обновить ленту','Reload feed'))+b('panel-top','shortsTab',t('Открыть во вкладке','Open in a tab'))+b('x','dismiss',t('Закрыть','Close'))
  $('#body').innerHTML=panelHTML();if(panel==='menu')clock();if(panel==='aya')syncChat(true);$('#body').scrollTop=scroll
 }
 let railClick=false,menuExit
@@ -815,8 +817,8 @@ function show(next){
  if(panel==='sources'){
   sourceIndex='0';exportsInfo=null;fileStatus=migrationText='';wizardBusy=awaitingOpera=false;delete dialog.sources
  }
- $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':['appearance','settings'].includes(panel)?'settingsDrawer':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':' extBubble'):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
- $('#drawer').classList.toggle('leftDrawer',panel==='spaces'||(railClick||panel==='telegramSide')&&!on('right'))
+ $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':['appearance','settings'].includes(panel)?'settingsDrawer':panel==='shortsSide'?'telegramPane shortsPane':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':' extBubble'):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
+ $('#drawer').classList.toggle('leftDrawer',panel==='spaces'||(railClick||panel==='telegramSide'||panel==='shortsSide')&&!on('right'))
  if(panel){
   restorePaneSize()
   if(['reader','qr'].includes(panel))dialog[panel]={}
@@ -842,6 +844,8 @@ function run(cmd,v=''){
  const val=id=>$('#'+id)?.value.trim()||''
  switch(cmd){
  case 'dismiss':dismissPanel();return
+ case 'toggleShortsAuto':post('pref',on('autoShorts')?'0':'1','autoShorts');return
+ case 'stepShorts':case 'shortsTab':case 'reloadShorts':post(cmd,v);return
  case 'wallSeason':gallerySeason=v;drawPanel();return
  case 'scene':if(v==='auto')gallerySeason='';post('pref',v,'wallMode');return
  case 'openExt':case 'openOptions':openExtension(v,cmd==='openOptions');return
@@ -1094,9 +1098,9 @@ chrome.webview.addEventListener('message',e=>{
  switch(msg.kind){
  case 'quickSaved':if(panel==='quickEdit')show();break
  case 'docDeleted':if(noteId===msg.id)noteId='';if(panel==='notes')drawPanel();break
- case 'closeSide':if(panel==='telegramSide')show();break
+ case 'closeSide':if(panel==='telegramSide'||panel==='shortsSide')show();break
  case 'state':{
-  const prev=g('lang'),oldHost=S.siteHost
+  const prev=g('lang'),oldHost=S.siteHost,oldFailure=S.shortSideFailed
   S=msg
   if(msg.info){
    if(msg.info.history==null)msg.info.history=D.history
@@ -1104,6 +1108,10 @@ chrome.webview.addEventListener('message',e=>{
    D=msg.info
   }
   A=S.tabs.find(o=>o.id===S.active)
+  if(panel==='shortsSide'){
+   if(oldFailure!==S.shortSideFailed)drawPanel()
+   const check=$('#body [data-pref=autoShorts]');if(check)check.checked=on('autoShorts')
+  }
   if(panel==='aya')provider()
   render()
   if(panel==='privacy'){
