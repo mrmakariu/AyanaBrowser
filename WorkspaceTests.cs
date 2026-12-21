@@ -135,6 +135,7 @@ internal sealed partial class Browser
         await core.ExecuteScriptAsync("document.querySelector('#rail [data-cmd=telegram]').click()");
         await Until(()=>sidePage?.Title=="Telegram fixture"&&sidePage.View?.Visible==true);
         Check(prior==Active&&sidePage!.View!.Bounds==sideBox&&overlay.Contains(sideBox),"Telegram rail shortcut opens within overlay and preserves tab");
+        Check(await core.ExecuteScriptAsync("$('#panelHead > svg path')?.getAttribute('d')===brands.telegram&&!!brands.telegram&&!!$('#rail .sel[data-cmd=telegram]')")=="true","Telegram header and active rail use the Telegram icon");
         var first=sidePage?.Core;
         Check(telegramPage==sidePage&&first!=null&&m.Tabs.Count==before,"Telegram side panel has an independent controller and no tab");
         await core.ExecuteScriptAsync("show()");

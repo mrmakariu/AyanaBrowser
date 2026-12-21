@@ -131,6 +131,11 @@ internal static class Program
     }
 }
 internal record Link(string Title,string Url,string Date="");
+internal sealed record ClosedLink(string Title,string Url,string? Icon=null)
+{
+    [JsonIgnore] public string Path{get;}=Icon is {Length: <= 32768} && Icon.StartsWith("data:image/png;base64,iVBOR",StringComparison.Ordinal)
+        ?"image/"+Guid.NewGuid().ToString("N"):"";
+}
 internal record Todo(string Text,bool Done);
 internal sealed record DocumentNote(string Id,string Title,string Text);
 internal sealed class Model
@@ -147,7 +152,7 @@ internal sealed class Model
     public List<Link> Marks{get;set;}=[];
     public List<string> Searches{get;set;}=[];
     public List<Link> History{get;set;}=[];
-    public List<Link> Closed{get;set;}=[];
+    public List<ClosedLink> Closed{get;set;}=[];
     public List<Link> Quick{get;set;}=[new("YouTube","https://www.youtube.com/"),new("Telegram","https://web.telegram.org/"),new("GitHub","https://github.com/"),new("Reddit","https://www.reddit.com/"),new("Twitch","https://www.twitch.tv/"),new("Wikipedia","https://www.wikipedia.org/")];
     public Dictionary<string,string> QuickArt{get;set;}=new();
     public List<string> Spaces{get;set;}=["Личное"];
@@ -181,6 +186,7 @@ internal sealed class Page
     public bool Pin{get;set;}
     public bool Muted{get;set;}
     public double Zoom{get;set;}=1;
+    [JsonIgnore] public string ExtensionOwner="";
     [JsonIgnore] public bool Sleeping,Suspending,MediaHeld;
     [JsonIgnore] public string? MediaHook;
     public string? SavedIcon{

@@ -10,7 +10,65 @@ internal sealed partial class Browser
     const string EditorFixture="https://separate.ayana.invalid/";
     const string FixtureUrl="https://test.ayana.invalid/";
     const string StoreFixture="https://chromewebstore.google.com/detail/ayana-test/";
+    const string ShortsFixture="https://www.youtube.com/shorts/ayana-local-feed";
+    static void ShortsRoute(CoreWebView2 core){
+        core.AddWebResourceRequestedFilter(ShortsFixture,CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
+        core.WebResourceRequested+=(_,e)=>{
+            if(e.Request.Uri!=ShortsFixture)return;
+            var bytes=Encoding.UTF8.GetBytes("""
+                <!doctype html><meta charset="utf-8"><title>Shorts fixture</title>
+                <style>body{margin:0}video{display:block;width:100%;height:100vh;background:#160e12}</style>
+                <ytd-shorts><video muted autoplay playsinline></video>
+                  <div id="navigation-button-up"><button onclick="move(-1)">↑</button></div>
+                  <div id="navigation-button-down"><button onclick="move(1)">↓</button></div>
+                </ytd-shorts>
+                <script>
+                const v=document.querySelector('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+                window.index=1
+                canvas.width=270;canvas.height=480
+                function move(delta){window.index+=delta;history.pushState({},'', '/shorts/ayana-local-'+window.index)}
+                setInterval(()=>{ctx.fillStyle='#653250';ctx.fillRect(0,0,270,480);ctx.fillStyle='#ffeeff';ctx.font='36px sans-serif';ctx.fillText('Short '+window.index,70,230)},75)
+                v.srcObject=canvas.captureStream(12)
+                </script>
+                """);
+            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+        };
+    }
+    async Task TestShorts(){
+        var original=Active;
+        New(ShortsFixture);
+        var page=Active;
+        await Until(()=>page.Core!=null&&!page.Busy&&page.Title=="Shorts fixture");
+        var site=page.Core!;
+        for(int i=0;i<60&&await site.ExecuteScriptAsync("document.querySelector('video').readyState>=2")!="true";i++)await Task.Delay(100);
+        await ToggleMini(page);
+        await Task.Delay(480);
+        Check(shortsWindow is {Visible:true,TopMost:true}&&page.View?.Parent==shortsWindow&&page.Core==site&&
+            !CanSleep(page)&&miniPage==page,"Shorts popout reuses a live video in a floating window");
+        Check(await ui.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.shortsAway [data-cmd=returnVideo]')")=="true","Return to Shorts from the original tab");
+        var win=shortsWindow!;
+        ((Button)win.Controls.Find("next",true)[0]).PerformClick();await Task.Delay(500);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts next button");
+        SelectPage(original);await Task.Delay(350);
+        Check(page.View!.Visible&&page.View.Parent==win&&!CanSleep(page)&&await site.ExecuteScriptAsync("!document.hidden")=="true","Shorts stay visible across tab changes");
+        ((Button)win.Controls.Find("previous",true)[0]).PerformClick();await Task.Delay(550);
+        Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts previous button in background");
+        await site.ExecuteScriptAsync("document.body.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}))");
+        await Task.Delay(500);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts wheel scrolling");
+        await site.ExecuteScriptAsync("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}))");
+        await Task.Delay(450);
+        Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts keyboard navigation");
+        ((Button)win.Controls.Find("return",true)[0]).PerformClick();await Task.Delay(350);
+        Check(shortsWindow==null&&miniPage==null&&page.View.Parent==this&&page.Core==site&&Active==page&&
+            await site.ExecuteScriptAsync("!document.querySelector('video').paused&&window.index===1")=="true","Return from popout without a reload");
+        await ToggleMini(page);
+        shortsWindow!.Close();await Task.Delay(250);
+        Check(page.View.Parent==this&&shortsPage==null&&miniPage==null&&!IsShorts("https://www.youtube.com.fake/shorts/test"),"Closing Shorts window restores the original controller");
+        Remove(page);SelectPage(original);await Task.Delay(200);
+    }
     void TestRoutes(CoreWebView2 core){
+        ShortsRoute(core);
         WorkspaceRoutes(core);
         const string embedded="https://embedded.ayana.invalid/sample";
         core.AddWebResourceRequestedFilter(embedded,CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.Document);
@@ -196,6 +254,13 @@ internal sealed partial class Browser
             Check(page.View?.Visible==true&&page.Error==""&&evidence.Contains("\"app\":true")&&evidence.Contains("\"header\":true"),"YouTube "+action);
         }
     }
+    static void CreateTestExtension(string extDir){
+        File.WriteAllText(Path.Combine(extDir,"manifest.json"),"""{"manifest_version":3,"name":"Ayana Smoke","version":"1.0","permissions":["tabs"],"action":{"default_popup":"popup.html"},"options_page":"settings.html","content_scripts":[{"matches":["https://test.ayana.invalid/*"],"js":["ok.js"]}]}""");
+        File.WriteAllText(Path.Combine(extDir,"popup.html"),"""<!doctype html><style>body{width:236px;margin:0;background:#292929}button{width:220px;height:31px;display:block;margin:auto}main{display:grid;gap:5px;padding:8px}</style><main><button>Test</button><button>Two</button><button>Three</button><button>Four</button><button>Five</button><button>Six</button></main><script src="panel.js"></script>""");
+        File.WriteAllText(Path.Combine(extDir,"settings.html"),"<b>Settings</b>");
+        File.WriteAllText(Path.Combine(extDir,"panel.js"),"document.querySelector('button').onclick=()=>document.title='Clicked'");
+        File.WriteAllText(Path.Combine(extDir,"ok.js"),"document.documentElement.dataset.ayanaExtension='passed'");
+    }
     async Task TestBrowser(){
         try{
             Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
@@ -206,6 +271,19 @@ internal sealed partial class Browser
             }
             if(Environment.GetEnvironmentVariable("AYANA_FOCUS_TEST")=="1"){
                 await TestHeldTab();await TestWorkspace();Program.Report("DONE FOCUS");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_SHORTS_TEST")=="1"){
+                await TestShorts();Program.Report("DONE SHORTS");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_POPUP_TEST")=="1"){
+                var folder=Path.Combine(dir,"Popup");Directory.CreateDirectory(folder);
+                CreateTestExtension(folder);
+                var sample=await (await Profile()).AddBrowserExtensionAsync(folder);
+                m.ExtensionFolders[sample.Id]=folder;
+                Navigate(FixtureUrl+"one");
+                await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+                await CheckButtons(sample.Id,true);
+                Program.Report("DONE POPUP");return;
             }
             if(Environment.GetEnvironmentVariable("AYANA_ART_TEST")=="1"){
                 await CheckYear(true);Program.Report("DONE ART");return;
@@ -259,11 +337,8 @@ internal sealed partial class Browser
             await Until(()=>m.Active!=tab);
             Check(m.Tabs.Count==2,"UI command: new tab");Remove(Active);
             var extDir=Path.Combine(dir,"Extension");Directory.CreateDirectory(extDir);
-            File.WriteAllText(Path.Combine(extDir,"manifest.json"),"""{"manifest_version":3,"name":"Ayana Smoke","version":"1.0","action":{"default_popup":"popup.html"},"options_page":"settings.html","content_scripts":[{"matches":["https://test.ayana.invalid/*"],"js":["ok.js"]}]}""");
-            File.WriteAllText(Path.Combine(extDir,"popup.html"),"""<button>Test</button><script src="panel.js"></script>""");
-            File.WriteAllText(Path.Combine(extDir,"settings.html"),"<b>Settings</b>");
-            File.WriteAllText(Path.Combine(extDir,"panel.js"),"document.querySelector('button').onclick=()=>document.title='Clicked'");
-            File.WriteAllText(Path.Combine(extDir,"ok.js"),"document.documentElement.dataset.ayanaExtension='passed'");
+            // Fixed width and natural height reproduce a compact toolbar popover.
+            CreateTestExtension(extDir);
             var profile=await Profile();
             var ext=await profile.AddBrowserExtensionAsync(extDir);
             Check(ext.IsEnabled,"MV3 install");
@@ -285,7 +360,7 @@ internal sealed partial class Browser
             await Until(()=>Active.View!.Width==oldWidth&&Active.View.Region==null);
             await TestLoginPrompt();await TestMiddle();await TestTabCard();
             await TestRailAndPlayer();
-            await CheckDownload();await CheckShield();
+            await TestShorts();await CheckDownload();await CheckShield();
             await CheckButtons(ext.Id,true);
             Check(ShouldLoadExtensions()&&m.HasExtensions==true,"Remember installed extensions for the next launch");
             Navigate(FixtureUrl+"back");

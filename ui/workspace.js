@@ -1,6 +1,6 @@
 'use strict'
 function quickApps(){
- return (on('telegramBtn',true)?`<button data-cmd="telegram" aria-label="Telegram Web" title="Telegram Web">${logo({url:'https://telegram.org'})}</button>`:'')+
+ return (on('telegramBtn',true)?`<button data-cmd="telegram" class="${panel==='telegramSide'?'sel':''}" aria-label="Telegram Web" title="Telegram Web">${logo({url:'https://telegram.org'})}</button>`:'')+
   (on('spotifyBtn',true)?`<button data-panel="spotify" class="${panel==='spotify'?'sel':''}" aria-label="Spotify Web" title="Spotify Web">${logo({url:'https://spotify.com'})}</button>`:'')
 }
 function splitOptions(){

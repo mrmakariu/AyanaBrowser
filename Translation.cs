@@ -32,7 +32,7 @@ internal sealed partial class Browser
         return json.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
     }
     const string CollectText="""
-        (key=>{
+        ((key,machine)=>{
           const nodes=[],texts=[],walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT)
           let total=0,n,limited=false
           while(n=walker.nextNode()){
@@ -40,7 +40,7 @@ internal sealed partial class Browser
             if(!el||!s||!/[\p{L}]/u.test(s)||el.isContentEditable||
                el.closest('script,style,noscript,svg,code,pre,textarea,select,input,form,[role=textbox],[translate=no],[aria-hidden=true],.notranslate')||
                el.getClientRects().length===0||getComputedStyle(el).visibility!=='visible')continue
-            if(s.length>5500){limited=true;continue}
+            if(machine&&s.length>5500){limited=true;continue}
             if(texts.length>=1800||total+s.length>100000){limited=true;break}
             nodes.push({n,original:n.data});texts.push(s);total+=s.length
           }
@@ -102,8 +102,12 @@ internal sealed partial class Browser
         bool Same()=>IsLive&&!closing&&page.Core==web&&page.NavigationId==id&&page.Translation==token;
         try{
             page.TranslationInfo=T("Читаю страницу…","Reading page…");State();
-            var data=await web.ExecuteScriptAsync(CollectText+"('"+key+"')");
+            var data=await web.ExecuteScriptAsync(CollectText+"('"+key+"',"+(machine?"true":"false")+")");
             var result=JsonSerializer.Deserialize<Extracted>(data,Program.Json)??throw new InvalidDataException();
+            if(!machine&&result.Limited){
+                page.TranslationInfo=T("Страница слишком длинная для одного запроса. Выберите машинный перевод.","Page too long for a single request. Try machine translation.");
+                return;
+            }
             var target=lang switch{
                 "en"=>"English","fr"=>"French","de"=>"German","es"=>"Spanish","ja"=>"Japanese","zh"=>"Chinese",_=>"Russian"
             };
@@ -113,9 +117,16 @@ internal sealed partial class Browser
                 if(!Same()||page.Url!=address)return;
                 token.Token.ThrowIfCancellationRequested();
                 int start=pos,size=0;
-                while(pos<result.Texts.Length&&pos<start+(machine?100:40)&&(pos==start||size+result.Texts[pos].Length<=(machine?5000:3600)))
-                    size+=result.Texts[pos++].Length;
-                page.TranslationInfo=T("Перевожу ","Translating ")+start+" / "+result.Texts.Length;State();
+                if(machine){
+                    while(pos<result.Texts.Length&&pos<start+100&&(pos==start||size+result.Texts[pos].Length<=5000))
+                        size+=result.Texts[pos++].Length;
+                    page.TranslationInfo=T("Перевожу ","Translating ")+start+" / "+result.Texts.Length;
+                }else{
+                    // One non-streaming completion and one DOM update, even on a cache hit.
+                    pos=result.Texts.Length;
+                    page.TranslationInfo=T("Перевожу страницу…","Translating page…");
+                }
+                State();
                 var batch=result.Texts[start..pos];
                 var missing=batch.Where(word=>!translations.ContainsKey((provider,word))).Distinct().ToArray();
                 if(missing.Length>0){
@@ -144,6 +155,7 @@ internal sealed partial class Browser
             if(Same())page.TranslationInfo=e switch{
                 OperationCanceledException=>T("Перевод остановлен","Translation stopped"),
                 _ when machine=>T("Проверьте ключ Google Cloud Translation, квоту и соединение.","Check Google Cloud Translation API key, quota and connection."),
+                HttpRequestException {StatusCode:System.Net.HttpStatusCode.RequestEntityTooLarge}=>T("Модель не приняла всю страницу. Выберите модель с большим контекстом или машинный перевод.","Page too long. Use a larger context or machine translation."),
                 JsonException or InvalidDataException=>T("Модель вернула неверный формат перевода.","Invalid translation format."),
                 _=>T("Перевод недоступен. Проверьте модель и адрес API.","Translation unavailable. Check model and API address.")
             };

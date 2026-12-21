@@ -40,6 +40,8 @@ internal sealed partial class Browser:Form
         windowId=child?key+"#"+Guid.NewGuid().ToString("N"):key;
         id=key;dir=path;name=label;guest=priv;
         m=source!=null?source.m.WindowCopy([moved!]):File.Exists(StateFile)?Model.Read(StateFile):new(){HasExtensions=false};
+        // Only a live, enabled extension can authorize an internal tab.
+        if(!child)m.Tabs.RemoveAll(t=>t.Url.StartsWith("chrome-extension:",StringComparison.OrdinalIgnoreCase));
         if(!child&&!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
         if(!m.Tabs.Any(t=>t.Space==m.Space))m.Tabs.Add(new(){Space=m.Space});
         if(!m.Tabs.Any(t=>t.Id==m.Active&&t.Space==m.Space))m.Active=m.Tabs.First(t=>t.Space==m.Space).Id;
@@ -244,12 +246,12 @@ internal sealed partial class Browser:Form
         var a=Active;
         var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?T(" · Инкогнито"," · Incognito"):" · "+name);
         if(Text!=caption)Text=caption;
-        Send(new{kind="state",name,guest,mini=miniPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,shorts=shortsPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,m.Closed,history=ChangedLinks(m.History,ref sentHistory,500)}:null});
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,closed=m.Closed.Select(x=>new{x.Title,x.Url,icon=x.Path}),history=ChangedLinks(m.History,ref sentHistory,500)}:null});
     }
     void Full(){
         if(!full){
@@ -263,7 +265,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
-        ResetPreviews();CloseExtensionView();StopMusic();StopTelegram();CloseNotices();
+        ReturnShorts();ResetPreviews();CloseExtensionView();StopMusic();StopTelegram();CloseNotices();
         foreach(var turn in chatRequests.Values.ToArray())turn.Cancel();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
@@ -305,7 +307,7 @@ internal sealed partial class Browser:Form
         var a=Active;var b=Other;
         PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();LayoutTelegram();
         foreach(var t in m.Tabs){
-            if(t.View is not {} v)continue;
+            if(t==shortsPage||t.View is not {} v)continue;
             bool side=t==sidePage&&t!=a&&t!=b&&sideBox.Width>0&&sideBox.Height>0;
             bool show=!t.DownloadOnly&&(side||(t==a||t==b)&&viewport.Width>0&&viewport.Height>0)&&t.Error=="";
             if(show){
@@ -380,6 +382,9 @@ internal sealed partial class Browser:Form
             v.ZoomFactorChanged+=(_,_)=>{if(t.View==v){t.Zoom=v.ZoomFactor;State();Dirty();}};
             var c=v.CoreWebView2;
             c.Settings.IsWebMessageEnabled=false;
+            var extMarker="ayana-ext-"+Guid.NewGuid().ToString("N");
+            bool OwnPage(string url)=>t.ExtensionOwner!=""&&OwnExtensionDocument(t.ExtensionOwner,url)&&
+                extensionEntries.TryGetValue(t.ExtensionOwner,out var entry)&&entry.IsEnabled;
             AttachNotifications(t,c);
             c.Settings.IsReputationCheckingRequired=true;
             c.Settings.AreHostObjectsAllowed=false;
@@ -409,7 +414,7 @@ internal sealed partial class Browser:Form
                 }
                 if(t==musicPage)musicHint="";
                 if(StoreIntent(t,c,e))return;
-                if(!Addresses.Http(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
+                if(!Addresses.Http(e.Uri)&&!OwnPage(e.Uri)&&!e.Uri.StartsWith("blob:https://")&&e.Uri!="about:blank"){e.Cancel=true;return;}
                 bool wasHidden=t.Error.Length!=0||t.DownloadOnly;
                 if(previewPage==t)HideTabCard();
                 ForgetPreview(t);
@@ -422,7 +427,11 @@ internal sealed partial class Browser:Form
             };
             c.SourceChanged+=(_,_)=>{
                 if(t.View!=v||t.DownloadOnly)return;
-                if(Addresses.Http(c.Source))t.Url=c.Source;
+                if(t==shortsPage){
+                    if(!IsShorts(c.Source))BeginInvoke(()=>{if(t==shortsPage&&!IsShorts(t.Core?.Source))ReturnShorts();});
+                }
+                if(Addresses.Http(c.Source)){t.Url=c.Source;t.ExtensionOwner="";}
+                else if(OwnPage(c.Source))t.Url=c.Source;
                 else if(c.Source.StartsWith("blob:")||c.Source=="about:blank") t.Url=c.Source;
                 State();Dirty();
             };
@@ -460,10 +469,20 @@ internal sealed partial class Browser:Form
                     }
                 }
                 State();Dirty();LayoutViews();
+                if(t==shortsPage){
+                    if(ok&&IsShorts(c.Source))_=VideoEval(c,null,MiniScript+"shorts(true)");
+                    else ReturnShorts();
+                }
                 if(ok&&t==Active&&!guest)_=DetectLogin(t);
             };
             c.NewWindowRequested+=(_,e)=>{
                 e.Handled=true;
+                if(OwnPage(c.Source)&&ExtensionWindow(c,e,t.ExtensionOwner,extMarker,t))return;
+                if(e.Uri==ShortsSignal){
+                    if(t.View==v&&(Active==t||Other==t||t==shortsPage)&&e.IsUserInitiated&&IsShorts(c.Source))
+                        BeginInvoke(async()=>await PopShorts(t));
+                    return;
+                }
                 if(e.Uri==MiniUrl){
                     if(t.View==v&&(Active==t||Other==t))BeginInvoke(async()=>await MiniSignal(t));
                     return;
@@ -478,12 +497,16 @@ internal sealed partial class Browser:Form
             c.ContainsFullScreenElementChanged+=(_,_)=>{if(t==Active&&full!=c.ContainsFullScreenElement)BeginInvoke(Full);};
             c.ProcessFailed+=(_,e)=>{
                 if(e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    BeginInvoke(()=>{if(t.View==v){t.Drop();t.Error="Process stopped";State();}});
+                    BeginInvoke(()=>{if(t.View==v){if(t==shortsPage)ReturnShorts();t.Drop();t.Error="Process stopped";State();}});
             };
             if(Program.Test)TestRoutes(c);
             SetupProtection(t,c);
             WebDialogs(c);
             c.DownloadStarting+=(_,e)=>Download(t,c,e);
+            if(OwnPage(t.Url)){
+                await c.AddScriptToExecuteOnDocumentCreatedAsync(TabRequests(t.ExtensionOwner,extMarker,extensionEntries[t.ExtensionOwner].Options));
+                if(t.View!=v||!IsLive||closing)return;
+            }
             await PrepareVideo(t,c);
             if(t.MediaHeld&&t.View==v)await HoldMedia(t,c);
             try{await c.AddScriptToExecuteOnDocumentCreatedAsync(MiddleLinks);}
@@ -502,6 +525,7 @@ internal sealed partial class Browser:Form
     static string Short(string? s,int max)=>string.IsNullOrEmpty(s)?"":s[..Math.Min(max,s.Length)];
     void Navigate(string url){
         var t=Active;t.Error="";
+        if(t==shortsPage)ReturnShorts();
         if(url==""){t.Drop();t.Url=t.Title="";split="";ui.Focus();}
         else if(Addresses.Http(url)){
             if(t.Core!=null)t.Core.Navigate(url);
@@ -557,7 +581,7 @@ internal sealed partial class Browser:Form
             !m.Tabs.Any(o=>o!=t&&IsTelegram(o.Url)&&o.Core!=null)&&telegramPage==null;
         if(!park&&!detaching)TabSound(false);
         int i=m.Tabs.IndexOf(t);
-        if(!park&&!detaching&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
+        if(!park&&!detaching&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url,t.SavedIcon));if(m.Closed.Count>35)m.Closed.RemoveRange(35,m.Closed.Count-35);}
         bool current=t.Id==m.Active;
         if(split==t.Id)split="";
         if(t==miniPage)SetMini(null);

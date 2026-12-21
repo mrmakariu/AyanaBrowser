@@ -56,7 +56,58 @@
   }catch{finish('failed')}
   return result
  }
- Object.defineProperty(window,slot,{value:Object.freeze({probe,run,status:()=>result})})
+ const isFeed=()=>window===top&&location.protocol==='https:'&&/^(www\.|m\.)?youtube\.com$/.test(location.hostname)&&/^\/shorts\/[^/]+/.test(location.pathname)
+ let feedStyle=null,lastStep=-Infinity
+ function step(delta){
+  if(!feedStyle||!isFeed()||performance.now()-lastStep<300)return false
+  lastStep=performance.now()
+  const direction=delta<0?'up':'down'
+  const controls=document.querySelectorAll('#navigation-button-'+direction+' button,button#navigation-button-'+direction+',#navigation-button-'+direction+' [role=button]')
+  for(const control of controls){
+   if(!control.disabled&&control.getAttribute('aria-disabled')!=='true'){
+    control.click()
+    return true
+   }
+  }
+  const clips=[...document.querySelectorAll('ytd-reel-video-renderer,ytm-reel-item-renderer')]
+  const active=clips.find(c=>c.hasAttribute('is-active')||c.hasAttribute('active'))||
+    clips.sort((a,b)=>area(b.getBoundingClientRect())-area(a.getBoundingClientRect()))[0]
+  if(active){
+   const next=delta<0?active.previousElementSibling:active.nextElementSibling
+   if(next?.matches('ytd-reel-video-renderer,ytm-reel-item-renderer')){
+    next.scrollIntoView({block:'center',behavior:'smooth'});return true
+   }
+  }
+  const strip=document.querySelector('ytd-shorts #shorts-container,ytm-shorts #shorts-container,#shorts-container')
+  if(!strip)return false
+  strip.scrollBy({top:Math.sign(delta)*strip.clientHeight,behavior:'smooth'})
+  return true
+ }
+ function wheel(e){
+  if(!isFeed()||!feedStyle||e.ctrlKey||!e.deltaY||e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog],ytd-engagement-panel-section-list-renderer'))return
+  if(performance.now()-lastStep<300||step(e.deltaY)){e.preventDefault();e.stopImmediatePropagation()}
+ }
+ function arrows(e){
+  if(!feedStyle||!isFeed()||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp'].includes(e.key)||
+    e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]'))return
+  if(performance.now()-lastStep<300||step(e.key==='ArrowDown'?1:-1)){e.preventDefault();e.stopImmediatePropagation()}
+ }
+ function shorts(enable){
+  if(!enable){
+   window.removeEventListener('wheel',wheel,true);window.removeEventListener('keydown',arrows,true)
+   feedStyle?.remove();feedStyle=null;refresh();return true
+  }
+  if(!isFeed())return false
+  if(feedStyle)return true
+  if(probe()<=0)return false
+  candidate=null
+  feedStyle=document.createElement('style')
+  feedStyle.textContent='ytd-app #masthead-container,ytd-mini-guide-renderer,ytd-app #guide,ytm-mobile-topbar-renderer{display:none!important}ytd-app #page-manager{margin:0!important;padding:0!important}ytd-shorts{height:100vh!important;max-height:100vh!important}ytd-shorts #shorts-container{height:100%!important}ytd-shorts #navigation-button-up,ytd-shorts #navigation-button-down{display:none!important}'
+  document.documentElement.append(feedStyle)
+  window.addEventListener('wheel',wheel,{capture:true,passive:false});window.addEventListener('keydown',arrows,true)
+  refresh();return true
+ }
+ Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,status:()=>result})})
  if(!document.pictureInPictureEnabled||!window.HTMLVideoElement?.prototype.requestPictureInPicture)return
  function hide(){
   clearTimeout(fade)
@@ -66,7 +117,7 @@
  }
  function refresh(){
   if(!button)return
-  const returning=!!current()
+  const returning=!!current()||!!feedStyle
   const caption=returning?(en?'Back to tab':'Вернуть во вкладку'):(en?'Pop out video':'Мини-плеер')
   label.textContent=caption
   button.title=caption+' · Alt+P'
@@ -100,6 +151,9 @@
   button.onclick=e=>{
    e.preventDefault();e.stopPropagation()
    if(!e.isTrusted||!target||!usable(target))return
+   if(isFeed()&&!current()){
+    hide();window.open('https://ayana.invalid/shorts-popout','_blank');return
+   }
    candidate=target
    hide()
    // Request the player in the same gesture, including in cross-origin frames.

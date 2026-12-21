@@ -57,6 +57,7 @@ internal sealed partial class Browser
         return (frame,int.TryParse(response,out int n)?n:0);
     }
     void SetMini(Page? page,CoreWebView2Frame? frame=null){
+        if(shortsPage!=null)ReturnShorts();
         miniPage=page;
         miniFrame=frame;
         miniWatch.Enabled=page!=null;
@@ -77,6 +78,10 @@ internal sealed partial class Browser
     }
     async Task ToggleMini(Page page,bool leave=false){
         if(miniBusy||closing||!IsLive)return;
+        if(shortsPage==page||shortsPage!=null&&page.Core==null){
+            ReturnShorts();return;
+        }
+        if(!leave&&IsShorts(page.Core?.Source)&&miniPage!=page){await PopShorts(page);return;}
         if(page.Core==null&&miniPage is Page home&&m.Tabs.Contains(home)){
             SelectPage(home);page=home;leave=true;
         }

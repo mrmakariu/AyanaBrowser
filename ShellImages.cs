@@ -28,6 +28,7 @@ internal sealed partial class Browser
                     data=file.Exists&&file.Length<17*1024*1024?File.ReadAllText(file.FullName):null;
                 }else{
                     data=m.Tabs.FirstOrDefault(p=>p.IconPath==asset)?.Icon??
+                        m.Closed.FirstOrDefault(p=>p.Path==asset)?.Icon??
                         tiles.Values.FirstOrDefault(t=>t.Path==asset).Data;
                 }
                 if(data!=null){

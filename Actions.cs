@@ -311,6 +311,7 @@ internal sealed partial class Browser
     }
     async Task Clear(bool exiting){
         StopMusic();StopTelegram();CloseNotices();
+        ReturnShorts();
         foreach(var t in m.Tabs)t.Drop();
         translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
         var p=await Profile();

@@ -48,6 +48,8 @@ internal sealed partial class Browser
             if(v==m.Get("sponsorId")){m.Prefs.Remove("sponsorId");sponsorStatus="";Dirty();State(true);}
         }
         await SendButtons((await profile.GetBrowserExtensionsAsync()).Where(IsUserExtension).ToArray());
+        if(cmd is "delExt" or "toggleExt"&&(!extensionEntries.TryGetValue(v,out var enabled)||!enabled.IsEnabled))
+            foreach(var tab in m.Tabs.Where(p=>p.ExtensionOwner!=""&&p.ExtensionOwner==v).ToArray())Remove(tab);
     }
     readonly Dictionary<string,CoreWebView2DownloadOperation> jobs=[];
     readonly Dictionary<string,string> transferTabs=[];

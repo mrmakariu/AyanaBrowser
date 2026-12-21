@@ -5,7 +5,7 @@ let S={}, D={prefs:{},quick:[],marks:[],todos:[],closed:[],history:[]}, A={},pan
 const g=(k,d='')=>D.prefs[k]??d, on=(k,d=false)=>g(k,d?'1':'0')==='1'
 const t=(ru,en)=>g('lang')==='en'?en:ru
 const esc=s=>String(s??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
-const ico=(name,cl='')=>name==='spotify'?logo({url:'https://spotify.com'}):`<svg class="${cl}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`
+const ico=(name,cl='')=>name==='spotify'||name==='telegram'?logo({url:'https://'+name+'.com',title:name}):`<svg class="${cl}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`
 const attrs=(cmd,v='')=>`data-cmd="${cmd}" data-v="${esc(v)}"`
 const b=(name,cmd,label,v='',cl='',off=false)=>`<button class="ico ${cl}" ${attrs(cmd,v)} title="${esc(label)}" aria-label="${esc(label)}" ${off?'disabled':''}>${ico(name)}</button>`
 const btn=(text,cmd,v='',cl='primary')=>`<button class="${cl}" ${attrs(cmd,v)}>${esc(text)}</button>`
@@ -19,11 +19,14 @@ function layout(){
  if(floating){
   drawer.style.maxWidth=Math.max(150,r.width-12)+'px'
   const anchor=[...document.querySelectorAll('.extBtn')].find(x=>x.dataset.v===extId)
-  const edge=panel==='extensionView'&&anchor&&anchor.offsetWidth&&extMode==='popup'?anchor.getBoundingClientRect().right+24:r.right
-  const left=drawer.classList.contains('leftDrawer')?r.left:Math.max(r.left,Math.min(r.right,edge)-drawer.offsetWidth-10)
+  const bubble=drawer.classList.contains('extBubble')
+  const edge=bubble&&anchor?.offsetWidth?anchor.getBoundingClientRect().right+2:r.right
+  const left=drawer.classList.contains('leftDrawer')?r.left:Math.max(r.left,Math.min(r.right,edge)-drawer.offsetWidth-(bubble?0:10))
   drawer.style.left=Math.round(left-$('#workspace').getBoundingClientRect().left)+'px'
  }else{drawer.style.left='';drawer.style.maxWidth=''}
  const overlay=floating?drawer.getBoundingClientRect():null
+ // Native WebViews need the final cutout, independent of the entrance animation.
+ if(overlay&&drawer.matches('.settingsDrawer,.menuDrawer'))overlay.x=$('#workspace').getBoundingClientRect().left+drawer.offsetLeft
  const box=panel==='extensionView'?$('#body').getBoundingClientRect():null
  const music=panel==='spotify'&&musicOpen?$('#musicSpace')?.getBoundingClientRect():null
  const side=panel==='telegramSide'?$('#body').getBoundingClientRect():null
@@ -48,17 +51,18 @@ function tab(x){
  return `<div class="tab ${[S.active,S.split].includes(x.id)?'active':''} ${x.asleep?'asleep':''}" draggable="false" data-id="${x.id}" ${attrs('select',x.id)} ${on('tabPreview',true)?'aria-label':'title'}="${esc((x.group?x.group+' · ':'')+title(x))}">${group}${fav(x)}<span class="cut grow">${esc(title(x))}</span>${S.mini===x.id?b('picture-in-picture-2','returnVideo',t('Вернуть видео во вкладку','Return video to tab'),x.id,'pink'):''}${x.pin?ico('pin'):''}${x.playing||x.muted?b(x.muted?'volume-x':'volume-2','mute',t('Звук','Sound'),x.id):''}${b('x','close',t('Закрыть','Close'),x.id)}</div>`
 }
 const labels=()=>({
- quickEdit:['pencil',t('Изменить плитку','Edit shortcut')],telegramSide:['globe','Telegram Web'],spotify:['spotify','Spotify Web'],controls:['sliders-horizontal',t('Настроить браузер','Customize browser')],menu:['settings',t('Меню','Menu')],tabs:['panels-top-left',t('Вкладки','Tabs')],tab:['panel-top',t('Вкладка','Tab')],spaces:['layers',t('Пространства','Workspaces')],marks:['bookmark',t('Закладки','Bookmarks')],history:['rotate-ccw-clock',t('История','History')],downloads:['download',t('Загрузки','Downloads')],extensions:['puzzle',t('Расширения','Extensions')],settings:['settings-2',t('Настройки','Settings')],appearance:['palette',t('Оформление','Appearance')],profiles:['users',t('Профили','Profiles')],aya:['sparkles',t('Аяна','Ayana')],notes:['notebook-pen',t('Заметки','Notes')],tasks:['activity',t('Диспетчер задач','Task manager')],permissions:['shield-check',t('Разрешения сайтов','Site permissions')],sources:['import',t('Импорт и экспорт','Import and export')],palette:['command',t('Команды','Commands')],privacy:['shield',t('Конфиденциальность','Privacy')],split:['columns-2',t('Разделить экран','Split screen')],qr:['qr-code',t('QR-код','QR code')],reader:['book-open',t('Чтение','Reader')],quick:['layout-grid',t('Быстрый доступ','Quick access')],keys:['keyboard',t('Горячие клавиши','Shortcuts')],password:['key-round',t('Пароли','Passwords')],tools:['wrench',t('Инструменты','Tools')],calendar:['calendar-days',t('Календарь','Calendar')],closed:['rotate-ccw',t('Недавно закрытые','Recently closed')]
+ quickEdit:['pencil',t('Изменить плитку','Edit shortcut')],telegramSide:['telegram','Telegram Web'],spotify:['spotify','Spotify Web'],controls:['sliders-horizontal',t('Настроить браузер','Customize browser')],menu:['settings',t('Меню','Menu')],tabs:['panels-top-left',t('Вкладки','Tabs')],tab:['panel-top',t('Вкладка','Tab')],spaces:['layers',t('Пространства','Workspaces')],marks:['bookmark',t('Закладки','Bookmarks')],history:['rotate-ccw-clock',t('История','History')],downloads:['download',t('Загрузки','Downloads')],extensions:['puzzle',t('Расширения','Extensions')],settings:['settings-2',t('Настройки','Settings')],appearance:['palette',t('Оформление','Appearance')],profiles:['users',t('Профили','Profiles')],aya:['sparkles',t('Аяна','Ayana')],notes:['notebook-pen',t('Заметки','Notes')],tasks:['activity',t('Диспетчер задач','Task manager')],permissions:['shield-check',t('Разрешения сайтов','Site permissions')],sources:['import',t('Импорт и экспорт','Import and export')],palette:['command',t('Команды','Commands')],privacy:['shield',t('Конфиденциальность','Privacy')],split:['columns-2',t('Разделить экран','Split screen')],qr:['qr-code',t('QR-код','QR code')],reader:['book-open',t('Чтение','Reader')],quick:['layout-grid',t('Быстрый доступ','Quick access')],keys:['keyboard',t('Горячие клавиши','Shortcuts')],password:['key-round',t('Пароли','Passwords')],tools:['wrench',t('Инструменты','Tools')],calendar:['calendar-days',t('Календарь','Calendar')],closed:['rotate-ccw',t('Недавно закрытые','Recently closed')]
 })
 const pb=(p,cl='')=>b(labels()[p][0],'panel',labels()[p][1],p,cl+(p===panel?' sel':''))
 paths.languages='<path d="M2 5h12M8 2v3M4 9l7 7M12 5c-1 6-5 10-10 13M12 22l5-13 5 13M14 18h6"/>'
 const translateTitle=()=>S.translating?t('Остановить','Stop'):S.translated?t('Показать оригинал','Show original'):t('Перевести страницу','Translate page')
 const translateTarget=()=>select('translator',t('Способ перевода','Translation service'),[['ai',t('Модель Аяны','Ayana model')],['cloud',t('Машинный · Google Cloud','Machine · Google Cloud')]],'ai')+
+ p(t('Аяна переводит страницу одним запросом и показывает результат целиком.','Ayana translates the page in one request and displays the full result.'))+
  pref('translateKey','Google Cloud Translation · API key','','password')+p(t('Машинный перевод отправляет текст в Google Cloud. Нужен ваш ключ, возможна плата за использование API.','Machine translation sends text to Google Cloud. Your own API key is required and usage may be billed.'))+select('target',t('Язык перевода','Translate to'),[['ru','Русский'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français'],['ja','日本語'],['zh','中文']],t('ru','en'))
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.2')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.3')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function notice(){
@@ -202,6 +206,7 @@ function shieldBox(){
  `<p>${t('Всего заблокировано запросов','Total requests blocked')} · <b id="totalBlocked">${S.blocked}</b></p>`+
  h(t('Данные браузера','Browsing data'))
 }
+let extReady=false
 let extId='',extMode='',extFocus=''
 const extIcon=o=>o.icon?`<img class="extIcon" src="${esc(o.icon)}" alt="">`:ico('puzzle')
 const extPin=o=>b('pin','pinExt',o.pin?t('Открепить','Unpin'):t('Закрепить на панели','Pin to toolbar'),o.id,o.pin?'pink':'')
@@ -231,7 +236,7 @@ function extHeader(){
  `<span class="grow cut" title="${esc(name)}">${esc(name)}</span>`+extPin(o)+
  (extMode==='options'?(o.hasPanel?b('puzzle','openExt',t('Панель расширения','Extension panel'),o.id):''):extOptions(o))+
  b('x','dismiss',t('Закрыть','Close'))
- $('#body').innerHTML='<p>'+t('Открываю расширение…','Opening extension…')+'</p>'
+ if(!extReady)$('#body').innerHTML='<p>'+t('Открываю расширение…','Opening extension…')+'</p>'
 }
 function manageExtension(id){
  show('extensions');extFocus=id;drawPanel()
@@ -242,7 +247,10 @@ function openExtension(id,options){
  if(!o?.isEnabled||(!o.hasPanel&&!o.hasOptions)){manageExtension(id);return}
  const mode=options||!o.hasPanel?'options':'popup'
  if(panel==='extensionView'&&extId===id&&extMode===mode){show();return}
- extId=id;extMode=mode;show('extensionView')
+ extId=id;extMode=mode;extReady=false
+ const drawer=$('#drawer')
+ drawer.style.removeProperty('--popup-w');drawer.style.removeProperty('--popup-h')
+ show('extensionView')
  post('extView',id,mode)
 }
 let previewTimer,previewAnchor,previewShown=false
@@ -554,9 +562,9 @@ new IntersectionObserver(entries=>{
  for(const item of entries)item.target.classList.toggle('still',!item.isIntersecting)
 }).observe($('#banner'))
 function logo(link){
- let host='';try{host=new URL(link.url).hostname.replace(/^(www|web|en|ru)\./,'').split('.')[0]}catch{}
+ let host='';try{host=new URL(link.url).hostname.replace(/^(www|web|en|ru|open|m)\./,'').split('.')[0]}catch{}
  const colors={youtube:'#ff334e',telegram:'#38b7ef',reddit:'#ff6536',twitch:'#ad79ff',spotify:'#1ed760',discord:'#7585ff',vk:'#418fff'}
- return brands[host]?`<svg fill="${colors[host]||'currentColor'}" viewBox="0 0 24 24"><path d="${brands[host]}"/></svg>`:`<strong style="font-size:21px;color:var(--a)">${esc(link.title.slice(0,1))}</strong>`
+ return brands[host]?`<svg fill="${colors[host]||'currentColor'}" viewBox="0 0 24 24"><path d="${brands[host]}"/></svg>`:`<strong style="font-size:21px;color:var(--a)">${esc((link.title||host||'?').slice(0,1).toUpperCase())}</strong>`
 }
 function tasks(){
  return `<div class="todos">${D.todos.map((o,i)=>`<div class="task ${o.done?'done':''}"><input type="checkbox" data-task="${i}" ${o.done?'checked':''}><span class="grow">${esc(o.text)}</span>${b('x','delTodo',t('Удалить','Delete'),i)}</div>`).join('')}<div class="inline taskAdd">${ico('plus')}<input class="newTodo" maxlength="160" placeholder="${t('Добавить задачу','Add task')}"></div></div>`
@@ -604,9 +612,14 @@ function errorDetails(code){
 }
 function drawFailure(selector,page,paired){
  const el=$(selector)
- el.hidden=!page?.error
+ const popped=!!page&&S.shorts===page.id
+ el.hidden=!page?.error&&!popped
  el.classList.toggle('paired',!!paired)
  if(el.hidden){update(selector,'');return}
+ if(popped){
+  update(selector,`<div class="shortsAway">${ico('picture-in-picture-2')}<h2>${t('Shorts в мини-плеере','Shorts in mini-player')}</h2>${btn(t('Вернуть во вкладку','Back to tab'),'returnVideo')}</div>`)
+  return
+ }
  let host=''
  try{host=new URL(page.url).hostname}catch{}
  const [art,heading,hint]=errorDetails(page.error)
@@ -644,7 +657,7 @@ function home(){
  update('#widgets',card('notes','notebook-pen',t('Заметки','Notes'),note(),true,b('expand','panel',t('Открыть','Open'),'notes'))+
  card('todos','list-checks',t('Мои задачи','My tasks'),tasks(),true,`<small>${D.todos.filter(x=>x.done).length} / ${D.todos.length}</small>`)+
  card('stats','chart-no-axes-column',t('Статистика','Statistics'),[[t('Открыто вкладок','Open tabs'),S.tabs.length],[t('Посещено страниц','Pages visited'),S.visits],[t('Заблокировано запросов','Blocked requests'),S.blocked]].map(([l,n])=>`<div class="stats">${l}<b>${n}</b></div>`).join(''))+
- card('closed','rotate-ccw-clock',t('Недавно закрытые','Recently closed'),list(D.closed.slice(0,3)),false))
+ card('closed','rotate-ccw-clock',t('Недавно закрытые','Recently closed'),list(D.closed.slice(0,3),'',true),false))
 }
 function render(){
  document.documentElement.lang=t('ru','en')
@@ -662,11 +675,11 @@ function toast(text,mood=0){
 
 
 function bookmarkIcon(x){
- const img=D.quickArt?.[x.url]||S.tabs.find(tab=>tab.url===x.url)?.icon
+ const img=x.icon||D.quickArt?.[x.url]||S.tabs.find(tab=>tab.url===x.url)?.icon
  return `<span class="markIcon">${img?`<img src="${esc(img)}" alt="">`:logo({...x,title:title(x)})}</span>`
 }
-function list(items,del=''){
- return items.map(x=>`<div class="line" data-filter="${esc(x.title+' '+x.url)}"><button class="row" ${attrs('open',x.url)} title="${esc(x.url)}">${del==='delMark'?bookmarkIcon(x):ico('globe')}<span class="grow"><span class="cut">${esc(title(x))}</span><small class="cut">${esc(x.date?x.date+' · ':'')}${esc(x.url)}</small></span></button>${del?b('x',del,t('Удалить','Delete'),x.url):''}</div>`).join('')||empty()
+function list(items,del='',withIcons=false){
+ return items.map(x=>`<div class="line" data-filter="${esc(x.title+' '+x.url)}"><button class="row" ${attrs('open',x.url)} title="${esc(x.url)}">${del==='delMark'||withIcons?bookmarkIcon(x):ico('globe')}<span class="grow"><span class="cut">${esc(title(x))}</span><small class="cut">${esc(x.date?x.date+' · ':'')}${esc(x.url)}</small></span></button>${del?b('x',del,t('Удалить','Delete'),x.url):''}</div>`).join('')||empty()
 }
 const field=(id,ph,val='',type='text')=>`<input class="field" id="${id}" type="${type}" placeholder="${esc(ph)}" value="${esc(val)}" autocomplete="off">`
 const filter=()=>field('filter',t('Поиск…','Search…'))
@@ -699,7 +712,7 @@ function panelHTML(){
  case 'telegramSide':return p(t('Открываю Telegram Web…','Opening Telegram Web…'))
  case 'marks':return (web?row('languages',translateTitle(),'translate'):'')+filter()+pr('sources')+list(D.marks,'delMark')
  case 'history':return filter()+row('trash',t('Очистить историю','Clear history'),'clearHistory')+p(t('Последние 500 посещений','Last 500 visits'))+list(D.history,'delHistory')
- case 'closed':return row('rotate-ccw',t('Вернуть последнюю','Reopen last'),'undo','','Ctrl+Shift+T')+list(D.closed)
+ case 'closed':return row('rotate-ccw',t('Вернуть последнюю','Reopen last'),'undo','','Ctrl+Shift+T')+list(D.closed,'',true)
  case 'notes':return notebook()+h(t('Мои задачи','My tasks'))+tasks()
  case 'quickEdit':{
   const x=D.quick.find(o=>o.url===target)
@@ -755,10 +768,11 @@ function drawPanel(reset=false){
 }
 let railClick=false,menuExit
 function dismissPanel(){
- if(panel!=='menu'||!motionOK()){show();return}
+ if(!['menu','appearance','settings'].includes(panel)||!motionOK()){show();return}
  if(menuExit)return
- menuExit=$('#drawer').animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateX(15px)'}],{duration:135,easing:'ease-in',fill:'forwards'})
- menuExit.onfinish=()=>{if(panel==='menu')show()}
+ const leaving=panel,drawer=$('#drawer')
+ menuExit=drawer.animate([{opacity:1,transform:'none'},{opacity:0,transform:drawer.classList.contains('leftDrawer')?'translateX(-22px)':'translateX(22px)'}],{duration:135,easing:'ease-in',fill:'forwards'})
+ menuExit.onfinish=()=>{if(panel===leaving)show()}
 }
 function show(next){
  if(menuExit){menuExit.onfinish=null;menuExit.cancel();menuExit=null}
@@ -772,7 +786,7 @@ function show(next){
  if(panel==='sources'){
   sourceIndex='0';exportsInfo=null;fileStatus=migrationText='';wizardBusy=awaitingOpera=false;delete dialog.sources
  }
- $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':''):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
+ $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':['appearance','settings'].includes(panel)?'settingsDrawer':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':' extBubble'):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
  $('#drawer').classList.toggle('leftDrawer',panel==='spaces'||(railClick||panel==='telegramSide')&&!on('right'))
  if(panel){
   restorePaneSize()
@@ -1080,7 +1094,15 @@ chrome.webview.addEventListener('message',e=>{
    if(shield){shield.outerHTML=shieldButton();$('#tools')._html=null}
   }
   break
- case 'extensionReady':if(panel==='extensionView'&&msg.id===extId){$('#body').replaceChildren();layout()}break
+ case 'extensionSize':
+  if(panel==='extensionView'&&extMode==='popup'&&msg.id===extId){
+   const el=$('#drawer')
+   el.style.setProperty('--popup-w',msg.width+2+'px')
+   el.style.setProperty('--popup-h',msg.height+2+'px')
+   layout()
+  }
+  break
+ case 'extensionReady':if(panel==='extensionView'&&msg.id===extId){extReady=true;$('#body').replaceChildren();layout()}break
  case 'extensions':
   dialog.extensions=msg.items||[]
   if(S.tabs)chromeUI()

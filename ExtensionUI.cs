@@ -23,15 +23,15 @@ internal sealed partial class Browser
     const string CookieEditorId="hlkenndednhfkekhgcdicdfddnkalmdm";
     // Each WebView2 has its own Chromium window. Find the site among tabs the
     // extension can already see. Never inject a browsing URL into a document.
-    static string EditorTabScript(string source,string popup){
+    static string EditorTabScript(string id,string source,string popup){
         var salt=Guid.NewGuid().ToString("N");
         var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(salt+source)));
         return $$"""
         (()=>{
-          if(window!==top || location.protocol!=='chrome-extension:' || location.hostname!=='{{CookieEditorId}}')return
+          if(window!==top || location.protocol!=='chrome-extension:' || location.hostname!=='{{id}}')return
           if(location.pathname!==new URL({{JsonSerializer.Serialize(popup)}},location.origin+'/').pathname)return
           const api=globalThis.chrome
-          if(api?.runtime?.id!=='{{CookieEditorId}}'||!api.runtime.getManifest().permissions?.includes('tabs')||!api.tabs?.query)return
+          if(api?.runtime?.id!=='{{id}}'||!api.tabs?.query)return
           const query=api.tabs.query.bind(api.tabs)
           const target='{{hash}}'
           async function select(tabs){
@@ -44,7 +44,7 @@ internal sealed partial class Browser
             return []
           }
           api.tabs.query=function(info,callback){
-            if(!info?.active||!info.currentWindow||Object.keys(info).some(k=>k!=='active'&&k!=='currentWindow'))return query(...arguments)
+            if(!info?.active||!(info.currentWindow||info.lastFocusedWindow)||Object.keys(info).some(k=>!['active','currentWindow','lastFocusedWindow'].includes(k)))return query(...arguments)
             const result=query({active:true}).then(select).then(tabs=>tabs.length?tabs:query(info))
             if(typeof callback!=='function')return result
             result.then(callback,()=>query(info,callback))
@@ -52,6 +52,113 @@ internal sealed partial class Browser
         })()
         """;
     }
+
+    static bool OwnExtensionDocument(string id,string url)=>
+        StorePackage.ValidId(id)&&url.StartsWith("chrome-extension://"+id+"/",StringComparison.Ordinal)
+        &&Uri.TryCreate(url,UriKind.Absolute,out var page)&&page.Host==id&&page.UserInfo=="";
+
+    // Installed extension documents only. No shell messages or general host objects.
+    static string TabRequests(string id,string marker,string options)=>$$"""
+        (()=>{
+          if(window!==top||location.protocol!=='chrome-extension:'||location.hostname!=='{{id}}')return
+          const api=globalThis.chrome
+          if(api?.runtime?.id!=='{{id}}'||!api.tabs)return
+          const send=window.open.bind(window)
+          const channel='{{marker}}'
+          function create(props={},callback){
+            const task=(async()=>{
+              const uri=props.url?new URL(props.url,api.runtime.getURL('/')):new URL('about:blank')
+              if(!['http:','https:'].includes(uri.protocol)&&uri.href!=='about:blank'&&uri.origin!==location.origin)
+                throw new Error('Unsupported tab destination')
+              if(uri.username||uri.password)throw new Error('Invalid destination')
+              const active=props.active!==false
+              send(uri.href,channel+(active?'-open':'-background'))
+              // Only return a real Chromium tab if this extension may see it.
+              for(const ms of [80,160,320]){
+                await new Promise(resolve=>setTimeout(resolve,ms))
+                const list=await api.tabs.query({})
+                const found=list.find(t=>t.url===uri.href||t.pendingUrl===uri.href)
+                if(found)return found
+              }
+            })()
+            if(typeof callback!=='function')return task
+            task.then(callback,()=>callback(undefined))
+          }
+          api.tabs.create=create
+          const options={{JsonSerializer.Serialize(options)}}
+          if(options)api.runtime.openOptionsPage=callback=>create({url:options},callback)
+        })()
+        """;
+
+    void QueueExtensionTab(string id,string url,bool background,Page opener){
+        if(!IsLive||closing||guest||url.Length>16384||
+           !(url=="about:blank"||Addresses.Http(url)||OwnExtensionDocument(id,url)))return;
+        BeginInvoke(()=>{
+            if(!IsLive||closing||guest||!m.Tabs.Contains(opener)||!extensionEntries.TryGetValue(id,out var entry)||!entry.IsEnabled)return;
+            if(!background&&extensionId==id)Panel("");
+            if(OwnExtensionDocument(id,url)){
+                var tab=new Page{Url=url,Space=opener.Space,ExtensionOwner=id,Title=entry.Name};
+                TabSound(true);
+                if(background){m.Tabs.Insert(m.Tabs.IndexOf(opener)+1,tab);_=LoadPage(tab,false);State();Dirty();}
+                else{m.Tabs.Add(tab);SelectPage(tab);}
+            }else New(url=="about:blank"?"":url,opener.Space,background,opener);
+        });
+    }
+
+    bool ExtensionWindow(CoreWebView2 core,CoreWebView2NewWindowRequestedEventArgs e,string id,string marker,Page opener){
+        if(!OwnExtensionDocument(id,core.Source))return false;
+        e.Handled=true;
+        var source=e.OriginalSourceFrameInfo?.Source;
+        if(!OwnExtensionDocument(id,source??""))return true;
+        bool background=e.Name==marker+"-background";
+        if(e.IsUserInitiated||background||e.Name==marker+"-open"||source==core.Source)
+            QueueExtensionTab(id,e.Uri,background,opener);
+        return true;
+    }
+
+    // Read the content box, not the document viewport. A fixed-size popup may
+    // have a transparent backdrop or a gradient that repeats below its body.
+    const string MeasurePopup="""
+        (()=>{
+          const b=document.body
+          if(!b)return null
+          const r=b.getBoundingClientRect(),css=getComputedStyle(b)
+          const px=s=>parseFloat(s)||0
+          let w=r.right+px(css.marginRight),h=r.bottom+px(css.marginBottom)
+          if(Math.abs(w-innerWidth)<2&&b.childElementCount===1){
+            const child=b.firstElementChild.getBoundingClientRect()
+            if(child.width>160&&child.width<w-16)w=child.right+r.left
+          }
+          if(b.scrollWidth>b.clientWidth+2)w=Math.max(w,b.scrollWidth+r.left)
+          if(b.scrollHeight>b.clientHeight+2)h=Math.max(h,b.scrollHeight+r.top)
+          return [Math.ceil(w),Math.ceil(h)]
+        })()
+        """;
+    async Task FitPopup(WebView2 view,string id,int serial,ulong navigation){
+        bool Current()=>IsLive&&!closing&&serial==extensionSerial&&extensionView==view&&
+            !view.IsDisposed&&extensionPopup&&navigation==popupNavigation;
+        try{
+            int lastW=0,lastH=0;
+            double zoom=1;
+            for(int i=0;Current();i++){
+                if(i>0)await Task.Delay(i<5?130:650);
+                if(!Current())return;
+                var raw=await view.CoreWebView2.ExecuteScriptAsync(MeasurePopup);
+                if(!Current())return;
+                var size=JsonSerializer.Deserialize<int[]>(raw);
+                if(size is not [int w,int h]||w<1||h<1)continue;
+                if(i==0||Math.Abs(w*zoom-lastW)>4)
+                    zoom=Math.Clamp(352.0/w,1,1.5);
+                int width=Math.Clamp((int)Math.Ceiling(w*zoom),170,820);
+                int height=Math.Clamp((int)Math.Ceiling(h*zoom),48,960);
+                if(Math.Abs(width-lastW)<2&&Math.Abs(height-lastH)<2)continue;
+                lastW=width;lastH=height;
+                if(Math.Abs(view.ZoomFactor-zoom)>.005)view.ZoomFactor=zoom;
+                Send(new{kind="extensionSize",id,width,height});
+            }
+        }catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or JsonException or ArgumentException){}
+    }
+    ulong popupNavigation;
 
     // Profiles created before this flag was introduced still get a discovery pass.
     bool ShouldLoadExtensions()=>m.HasExtensions!=false||m.ExtensionFolders.Count>0||m.Get("sponsorId")!=""||
@@ -181,7 +288,11 @@ internal sealed partial class Browser
             }
             editorPage=Active;editorSource=source;
         }
+        if(!options&&editorPage==null&&Active.Core is {} active&&!Active.Busy&&Addresses.Http(active.Source)){
+            editorPage=Active;editorSource=active.Source;
+        }
         var serial=extensionSerial;
+        var marker="ayana-ext-"+Guid.NewGuid().ToString("N");
         var prefix="chrome-extension://"+id+"/";
         void Failure(){
             if(!IsLive||closing||serial!=extensionSerial)return;
@@ -200,32 +311,32 @@ internal sealed partial class Browser
             core.Settings.IsStatusBarEnabled=false;
             core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
             core.DownloadStarting+=(_,e)=>e.Cancel=true;
-            void OpenLink(string address,bool user){
-                if(!user||serial!=extensionSerial||!IsLive||closing)return;
-                BeginInvoke(()=>{
-                    if(serial!=extensionSerial||!IsLive||closing)return;
-                    if(address.StartsWith(prefix,StringComparison.Ordinal))core.Navigate(address);
-                    else if(Addresses.Http(address)){Panel("");New(address);}
-                });
-            }
             core.NavigationStarting+=(_,e)=>{
-                if(e.Uri.StartsWith(prefix,StringComparison.Ordinal))return;
-                e.Cancel=true;OpenLink(e.Uri,e.IsUserInitiated&&!e.IsRedirected);
+                if(OwnExtensionDocument(id,e.Uri)){popupNavigation=e.NavigationId;return;}
+                e.Cancel=true;
+                if(serial==extensionSerial&&e.IsUserInitiated&&!e.IsRedirected&&OwnExtensionDocument(id,core.Source)&&Addresses.Http(e.Uri))
+                    QueueExtensionTab(id,e.Uri,false,Active);
             };
-            core.NewWindowRequested+=(_,e)=>{e.Handled=true;OpenLink(e.Uri,e.IsUserInitiated);};
+            core.NewWindowRequested+=(_,e)=>{
+                e.Handled=true;
+                if(serial==extensionSerial)ExtensionWindow(core,e,id,marker,Active);
+            };
             core.WindowCloseRequested+=(_,_)=>{if(IsLive&&serial==extensionSerial)Panel("");};
             core.NavigationCompleted+=(_,e)=>{
-                if(e.IsSuccess&&IsLive&&serial==extensionSerial&&view.Visible){
+                if(e.IsSuccess&&IsLive&&serial==extensionSerial&&e.NavigationId==popupNavigation){
+                    if(!options)_=FitPopup(view,id,serial,e.NavigationId);
                     if(!Program.Test&&Form.ActiveForm==this)view.Focus();
                     Send(new{kind="extensionReady",id});
                 }
-                if(!e.IsSuccess&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled&&IsLive)
+                if(!e.IsSuccess&&e.NavigationId==popupNavigation&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled&&IsLive&&serial==extensionSerial)
                     BeginInvoke(Failure);
             };
             core.ProcessFailed+=(_,e)=>{if(IsLive&&e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)BeginInvoke(Failure);};
             LayoutExtension(extensionArea);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(TabRequests(id,marker,entry.Options));
+            if(!IsLive||closing||serial!=extensionSerial)return;
             if(editorPage!=null){
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(EditorTabScript(editorSource,path));
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(EditorTabScript(id,editorSource,path));
                 if(!IsLive||closing||serial!=extensionSerial)return;
             }
             core.Navigate(prefix+path);

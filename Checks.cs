@@ -31,6 +31,49 @@ internal sealed partial class Browser
         await Task.Delay(200);
         Check(await view.ExecuteScriptAsync("getComputedStyle(adTest).display==='none'")=="true","Re-enable ads filter without reload");
     }
+    async Task CheckExtensionTabs(string id){
+        var shell=ui.CoreWebView2;
+        var source=Active;
+        var before=m.Tabs.Count;
+        var view=extensionView!;
+        var panel=view.CoreWebView2;
+        await Task.Delay(580);
+        var scale=DeviceDpi/96.0;
+        Program.Report($"Measured popup {view.Width/scale}x{view.Height/scale} zoom={view.ZoomFactor} "+await panel.ExecuteScriptAsync("({w:innerWidth,h:innerHeight,rect:document.body.getBoundingClientRect()})"));
+        Check(view.Width/scale is >=348 and <=360 && view.Height/scale is >=332 and <=348 &&
+            await shell.ExecuteScriptAsync("getComputedStyle($('#panelHead')).display==='none'&&Math.abs($('#drawer').getBoundingClientRect().right-$('.extBtn').getBoundingClientRect().right)<8")=="true",
+            "Popup fits six buttons, aligned under the toolbar without browser chrome");
+        await panel.ExecuteScriptAsync("document.querySelector('main').append(document.createElement('button'))");
+        await Until(()=>view.Height/scale>375,3500);
+        Check(view.Height/scale<412,"Popup follows dynamic content height");
+        await panel.ExecuteScriptAsync("chrome.tabs.query({active:true,currentWindow:true}).then(t=>window.currentSite=t[0]?.url)");
+        await Task.Delay(350);
+        Check(await panel.ExecuteScriptAsync("window.currentSite==="+JsonSerializer.Serialize(source.Url))=="true","Extension can select the active site with its own tabs permission");
+        await panel.ExecuteScriptAsync("chrome.tabs.create({url:'https://test.ayana.invalid/background',active:false})");
+        await Task.Delay(500);
+        Check(Active==source&&m.Tabs.Count==before+1&&m.Tabs.Any(t=>t.Url==FixtureUrl+"background"),"Extension opens a background tab without stealing focus");
+        Remove(m.Tabs.First(t=>t.Url==FixtureUrl+"background"));
+        await panel.ExecuteScriptAsync("chrome.tabs.create({url:'https://test.ayana.invalid/created'})");
+        await Until(()=>Active!=source&&Active.Title=="Ayana web test"&&!Active.Busy,6000);
+        Check(Active.Url==FixtureUrl+"created"&&m.Tabs.Count==before+1&&extensionView==null,"Extension opens a regular Ayana tab exactly once");
+        Remove(Active);SelectPage(source);await Task.Delay(260);
+        await shell.ExecuteScriptAsync("openExtension('"+id+"',false)");
+        await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith("popup.html"));
+        await Task.Delay(480);
+        await extensionView!.CoreWebView2.ExecuteScriptAsync("chrome.runtime.openOptionsPage()");
+        await Until(()=>Active!=source&&!Active.Busy&&Active.Core!=null,6000);
+        Check(OwnExtensionDocument(id,Active.Url)&&Active.Url.EndsWith("/settings.html")&&
+            await Active.Core!.ExecuteScriptAsync("document.body.innerText.trim()==='Settings'")=="true","Extension options open in an isolated browser tab");
+        var options=Active;
+        await Active.Core!.ExecuteScriptAsync("window.open('https://test.ayana.invalid/from-options','_blank')");
+        await Until(()=>Active!=options&&!Active.Busy,5500);
+        Check(Active.Url==FixtureUrl+"from-options","Own extension page opens a website in a new tab");
+        Remove(Active);Remove(options);SelectPage(source);
+        QueueExtensionTab(id,"file:///C:/test",false,source);
+        QueueExtensionTab(id,"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test.html",false,source);
+        await Task.Delay(250);
+        Check(m.Tabs.Count==before&&Active==source,"Extensions cannot request local or foreign extension pages");
+    }
     async Task CheckButtons(string id,bool manual=false){
         var shell=ui.CoreWebView2;
         await Extensions("extensions","");
@@ -70,6 +113,12 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=dismiss]').click()");
         await Until(()=>extensionView==null);
         await Task.Delay(150);
+        if(manual){
+            await shell.ExecuteScriptAsync(selector+".click()");
+            await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Popup));
+            Check(await Loaded(),"Reopen toolbar popup after switching to settings");
+            await CheckExtensionTabs(id);
+        }
     }
     async Task CheckScenes(){
         var shell=ui.CoreWebView2;
@@ -93,6 +142,12 @@ internal sealed partial class Browser
         Check(await Is("$('#menuScene').dataset.art===$('#hero').dataset.art&&$('#menuScene').innerText.includes('07:30')"),"Main menu and home use the same local time");
         await shell.ExecuteScriptAsync("$('#menuScene').click()");
         await Preview("themes");
+        Check(await Is("!motionOK()||getComputedStyle($('#drawer')).animationName==='menuIn'"),"Appearance flies in like the settings panel");
+        await shell.ExecuteScriptAsync("dismissPanel()");
+        Check(await Is("!motionOK()||!!menuExit||!panel"),"Appearance starts an animated exit");
+        await Task.Delay(350);
+        Check(await Is("!panel&&$('#drawer').hidden"),"Appearance exit completes");
+        await shell.ExecuteScriptAsync("show('appearance')");await Task.Delay(300);
         Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.yearTile img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
         Check(await Is("document.querySelectorAll('.seasonTile img').length===4&&[...document.querySelectorAll('.seasonTile img')].every(x=>x.naturalWidth===444)"),"Four seasonal choices decode");
         await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=calendar]').click()");
@@ -129,6 +184,14 @@ internal sealed partial class Browser
         State(true);await Task.Delay(420);
         Check(await Is("wallpaperMode()==='custom'&&$('#hero').dataset.art===D.wallPath&&sceneSource(8,new Date(2027,0,1))===D.wallPath&&D.wallPath.startsWith('image/')"),"Existing custom wallpaper is preserved");
         Check(await Is("document.querySelector('#quick img').naturalWidth>0 && document.querySelector('.tab.active img').naturalWidth>0 && !JSON.stringify([S.tabs,D.quickArt]).includes('iVBOR')"),"Local tile and favicon resources replace inline image payloads");
+        var saved=new Page{Url=FixtureUrl+"closed-icon",Icon=Active.Icon,Title="Icon",Space=m.Space};
+        m.Prefs["closed"]="1";
+        m.Tabs.Add(saved);Remove(saved);
+        await shell.ExecuteScriptAsync("show('closed')");await Task.Delay(350);
+        Check(await Is("$('#body .markIcon img')?.naturalWidth>0&&$('#widgets .markIcon img')?.naturalWidth>0&&!JSON.stringify(D.closed).includes('iVBOR')"),"Recently closed panel and widget keep a local favicon after the tab is gone");
+        Check(JsonSerializer.Deserialize<ClosedLink>(JsonSerializer.Serialize(m.Closed[0],Program.Json),Program.Json)?.Icon==Active.Icon,"Recently closed favicon survives profile serialization");
+        await shell.ExecuteScriptAsync("show()");
+        m.Prefs.Remove("closed");m.Closed.Clear();State(true);
         await shell.ExecuteScriptAsync("post('pref','auto','wallMode')");
         await Until(()=>m.Get("wallMode")=="auto");await Task.Delay(150);
         Check(File.Exists(path)&&await Is("sceneSource(5,new Date(2026,3,1))==='scene-morning.webp'&&sceneSource(22,new Date(2026,8,2))==='scene-autumn-night.webp'"),"Switching to the schedule keeps the user wallpaper available");
@@ -555,6 +618,31 @@ internal sealed partial class Browser
         await Translate();
         Check(Active.TranslationKey!=""&&await c.ExecuteScriptAsync("document.querySelector('button').click();clicked===1&&document.querySelector('article b').textContent==='Перевод'&&document.querySelector('button').childElementCount===0&&document.querySelector('textarea').value==='private'")=="true","In-place translation preserves actions, escapes markup and excludes fields");
         await Translate();fixtureAnswer=null;
+        int aiCalls=0,uniqueWords=0;
+        await c.ExecuteScriptAsync("""
+            window.batch=document.createElement('section')
+            for(let i=0;i<129;i++){
+              const part=document.createElement('p')
+              part.textContent='Paragraph '+(i%117)+' '+'word '.repeat(17)
+              batch.append(part)
+            }
+            document.body.append(batch)
+            """);
+        fixtureAnswer=prompt=>{
+            aiCalls++;
+            var words=JsonSerializer.Deserialize<string[]>(prompt)!;
+            uniqueWords=words.Length;
+            return JsonSerializer.Serialize(words.Select(word=>"OK "+word));
+        };
+        await Translate();
+        Check(aiCalls==1&&uniqueWords==117&&await c.ExecuteScriptAsync("[...batch.children].every(p=>p.textContent.startsWith('OK Paragraph'))")=="true","One AI call translates all 129 nodes with duplicate and cached strings");
+        await Translate();
+        Check(await c.ExecuteScriptAsync("[...batch.children].every(p=>p.textContent.startsWith('Paragraph'))")=="true","Restore the entire AI translation in one operation");
+        await c.ExecuteScriptAsync("batch.lastChild.textContent='Uncached word'");
+        fixtureAnswer=_=>{aiCalls++;return "[]";};
+        await Translate();
+        Check(aiCalls==2&&Active.TranslationKey==""&&await c.ExecuteScriptAsync("batch.firstChild.textContent.startsWith('Paragraph')&&batch.lastChild.textContent==='Uncached word'")=="true","Malformed AI output leaves the whole page unchanged without retrying");
+        await c.ExecuteScriptAsync("batch.remove();delete window.batch");fixtureAnswer=null;
         int batches=0;m.Prefs["translator"]="cloud";
         testMachine=words=>{batches++;return words.Select(x=>"MT "+x).ToArray();};
         await Translate();await Translate();await Translate();

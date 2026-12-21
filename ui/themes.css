@@ -4,8 +4,10 @@ body[data-tone=summer]{--sky:#55d9c1}
 body[data-tone=autumn]{--sky:#fe955f}
 #hero>i{position:absolute;inset:0;background-size:cover;background-position:inherit;animation:sceneOut .38s ease-out forwards}
 @keyframes sceneOut{to{opacity:0}}
-#drawer.menuDrawer{animation:menuIn .22s cubic-bezier(.16,.76,.26,1)}
-@keyframes menuIn{from{transform:translateX(19px);opacity:.2}}
+#drawer.menuDrawer,#drawer.settingsDrawer{animation:menuIn .22s cubic-bezier(.16,.76,.26,1)}
+#drawer.settingsDrawer.leftDrawer{--fly-in:-19px}
+body.quiet #drawer:is(.settingsDrawer,.menuDrawer){animation:none}
+@keyframes menuIn{from{transform:translateX(var(--fly-in,19px));opacity:.2}}
 .menuDrawer #body>.row{animation:rowIn .20s .06s ease-out backwards;transition:background .16s ease,color .16s ease}
 .menuDrawer #body>.row:nth-child(-n+5){animation-delay:.02s}
 .menuDrawer #body>.row:nth-child(n+9){animation-delay:.09s}
