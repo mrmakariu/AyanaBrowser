@@ -180,11 +180,25 @@ internal sealed partial class Browser
             Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
             await Task.Delay(950);
             var core=ui.CoreWebView2;
+            if(Environment.GetEnvironmentVariable("AYANA_ART_TEST")=="1"){
+                await CheckYear(true);Program.Report("DONE ART");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_SERIES_TEST")=="features"){
+                await TestSeries();
+                Navigate(FixtureUrl+"login");
+                await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+                await TestLoginPrompt();Program.Report("DONE FEATURES");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_SERIES_TEST")=="1"){
+                Check(await core.ExecuteScriptAsync("!!document.querySelector('.tab')&&!!document.querySelector('.link')")=="true","Home and tabs");
+                Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
+                Program.Report("DONE "+Versions.Current);return;
+            }
             Program.Report(await core.ExecuteScriptAsync("JSON.stringify({size:[innerWidth,innerHeight],dpi:devicePixelRatio,rect:document.querySelector('#stage').getBoundingClientRect()})"));
             using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"preview.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             Check(await core.ExecuteScriptAsync("document.querySelectorAll('.link').length===7 && document.querySelectorAll('.card').length>=2")=="true","Home widgets and shortcuts");
             Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
-            await CheckScenes();await TestConversations();
+            await CheckYear(false);await CheckScenes();await TestConversations();
             await TestSearchAndUpdates();
             await core.ExecuteScriptAsync("post('pref','en','lang')");
             await Until(()=>En);
@@ -198,7 +212,7 @@ internal sealed partial class Browser
             await Until(()=>!m.On("vertical"));
             await Task.Delay(200);
             await Sample("home");
-            await CheckFailures();
+            await TestSeries();await CheckFailures();
             Check(Addresses.Resolve("example.org","")=="https://example.org/"&&Addresses.Resolve("два слова","").Contains("%20")&&!Addresses.Http("javascript:alert(1)")&&!Addresses.Http("file:///C:/"),"URL routing");
             Check(Block("ads.doubleclick.net")&&!Block("notdoubleclick.net"),"filter boundaries");
             var list=Transfer.Html("<a href='https://example.org/'>A &amp; B</a><a href='javascript:alert(1)'>X</a>");
@@ -237,11 +251,12 @@ internal sealed partial class Browser
             Check(!Active.Core.Settings.IsWebMessageEnabled&&!Active.Core.Settings.AreHostObjectsAllowed,"Untrusted bridge disabled");
             var oldWidth=Active.View!.Width;
             await core.ExecuteScriptAsync("show('settings')");
-            await Until(()=>Active.View!.Width<oldWidth-100);
-            Check(Active.View!.Left==viewport.Left&&Active.View.Right==viewport.Right,"Settings drawer and site alignment");
+            await Until(()=>overlay.Width>=100&&Active.View!.Region!=null);
+            Check(Active.View!.Width==oldWidth&&Active.View.Left==viewport.Left&&Active.View.Right==viewport.Right&&
+                !Active.View.Region!.IsVisible(overlay.Left+50-viewport.Left,overlay.Top+50-viewport.Top),"Drawer covers the page without resizing it");
             await core.ExecuteScriptAsync("show()");
-            await Until(()=>Active.View!.Width==oldWidth);
-            await TestMiddle();await TestTabCard();
+            await Until(()=>Active.View!.Width==oldWidth&&Active.View.Region==null);
+            await TestLoginPrompt();await TestMiddle();await TestTabCard();
             await TestRailAndPlayer();
             await CheckDownload();await CheckShield();
             await CheckButtons(ext.Id,true);
@@ -287,11 +302,11 @@ internal sealed partial class Browser
             transferTabs.Remove("sample");
             Check(await core.ExecuteScriptAsync("!sceneTimer")=="true","No home clock timer while browsing a website");
             await Sample("five local pages");
-            m.Tabs[0].Pin=true;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==3,"Pinned tab kept");
-            m.Tabs[0].Pin=false;Hibernate(true);Check(m.Tabs.Count(x=>x.Asleep)==4,"Unload background pages");
-            await Sample("one live + four unloaded");
+            m.Tabs[0].Pin=true;Hibernate(true);await Until(()=>m.Tabs.Count(x=>x.Asleep)==3);Check(m.Tabs.Count(x=>x.Asleep)==3,"Pinned tab kept");
+            var keptCore=m.Tabs[0].Core;m.Tabs[0].Pin=false;Hibernate(true);await Until(()=>m.Tabs.Count(x=>x.Asleep)==4);Check(m.Tabs.Count(x=>x.Asleep)==4,"Suspend background pages");
+            await Sample("one live + four suspended");
             SelectPage(m.Tabs[0]);await Until(()=>Active.Core!=null&&!Active.Busy);
-            Check(Active.Title=="Ayana web test","Restore unloaded page");
+            Check(Active.Title=="Ayana web test"&&Active.Core==keptCore&&!Active.Asleep,"Resume same web page");
             await TestChanges();
             await TestWorkspace();
             if(Environment.GetEnvironmentVariable("AYANA_TEST_STORE")=="1")await TestWebStore();

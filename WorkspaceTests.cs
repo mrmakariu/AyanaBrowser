@@ -69,7 +69,7 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("expandMusic(true)");
         await Until(()=>musicPage!.View!.Visible);
         var player=musicPage!.Core!;
-        Check(musicPage.View!.Bounds==musicBox&&musicBox.Left>=viewport.Right-1&&!player.Settings.IsWebMessageEnabled,"Expanded player is confined to the side pane without a privileged bridge");
+        Check(musicPage.View!.Bounds==musicBox&&overlay.Contains(musicBox)&&!player.Settings.IsWebMessageEnabled,"Expanded player is confined to the side pane without a privileged bridge");
         await shell.ExecuteScriptAsync("expandMusic(false);document.querySelectorAll('[data-cmd=musicStep]').forEach(x=>x.click())");
         await Task.Delay(350);
         Check(await player.ExecuteScriptAsync("!!(window.next&&window.prev&&window.toggle)")=="true","Compact player controls reach the Web Player");
@@ -115,6 +115,12 @@ internal sealed partial class Browser
     }
     async Task TestTelegram(){
         var core=ui.CoreWebView2;
+        var prior=Active;
+        await core.ExecuteScriptAsync("document.querySelector('#rail [data-cmd=telegram]').click()");
+        await Until(()=>sidePage?.Title=="Telegram fixture"&&sidePage.View?.Visible==true);
+        Check(prior==Active&&sidePage!.View!.Bounds==sideBox&&overlay.Contains(sideBox),"Telegram rail shortcut opens within overlay and preserves tab");
+        await core.ExecuteScriptAsync("show()");
+        await Until(()=>sidePage==null);
         await core.ExecuteScriptAsync("run('telegram')");
         await Until(()=>Active.Title=="Telegram fixture"&&!Active.Busy);
         var tg=Active;int count=m.Tabs.Count;
@@ -140,9 +146,9 @@ internal sealed partial class Browser
     async Task TestAssistantControls(){
         var core=ui.CoreWebView2;
         await core.ExecuteScriptAsync("show('aya')");await Task.Delay(240);
-        await core.ExecuteScriptAsync("$('#mode').value='control';$('#question').value='выключи звук';$('#ask').click()");
+        await core.ExecuteScriptAsync("$('#question').value='выключи звук';$('#ask').click()");
         await Until(()=>Active.Muted,4000);
-        Check(SelectedChat().Turns.Last().Mode=="control","Explicit assistant mode executes local commands without a model");
+        Check(SelectedChat().Turns.Last().Mode=="control","Unified assistant executes local commands without a model");
         await Chat("включи звук","control");Check(!Active.Muted,"Assistant can unmute a tab");
         bool clean=false;
         fixtureChat=(messages,cancel)=>{

@@ -29,10 +29,17 @@ internal sealed partial class Browser:Form
     bool En=>m.Get("lang")=="en";
     string T(string ru,string en)=>En?en:ru;
     bool IsLive=>ready&&!IsDisposed&&!Disposing;
-    internal Browser(string key,string path,string label,bool priv){
+    internal string ProfileFolder=>dir;
+    readonly string windowId;
+    readonly bool child;
+    readonly Browser family;
+    Action? onReady;
+    internal Browser(string key,string path,string label,bool priv,Browser? source=null,Page? moved=null){
+        family=source?.family??this;child=source!=null;
+        windowId=child?key+"#"+Guid.NewGuid().ToString("N"):key;
         id=key;dir=path;name=label;guest=priv;
-        m=File.Exists(StateFile)?Model.Read(StateFile):new(){HasExtensions=false};
-        if(!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
+        m=source!=null?source.m.WindowCopy([moved!]):File.Exists(StateFile)?Model.Read(StateFile):new(){HasExtensions=false};
+        if(!child&&!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
         if(!m.Tabs.Any(t=>t.Space==m.Space))m.Tabs.Add(new(){Space=m.Space});
         if(!m.Tabs.Any(t=>t.Id==m.Active&&t.Space==m.Space))m.Active=m.Tabs.First(t=>t.Space==m.Space).Id;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -44,14 +51,14 @@ internal sealed partial class Browser:Form
         MinimumSize=new Size(780*dpi/96,500*dpi/96);
         Size=new Size(Math.Min(area.Width,1400*dpi/96),Math.Min(area.Height,900*dpi/96));
         StartPosition=FormStartPosition.CenterScreen;
-        if(!Program.Test && m.On("max",true)) WindowState=FormWindowState.Maximized;
+        if(!child&&!Program.Test && m.On("max",true)) WindowState=FormWindowState.Maximized;
         if(Program.Test) {StartPosition=FormStartPosition.Manual; Location=new(-25000,-25000);}
         Controls.Add(ui);Controls.Add(tabCard);SetupDivider();ui.KeyDown+=KeysDown;
         Shown+=async(_,_)=>{try{await Init();}catch(Exception e){Program.Error(e);Close();}};
         write.Tick+=(_,_)=>{write.Stop();Save();};
         idle.Tick+=(_,_)=>Hibernate();
         miniWatch.Tick+=async(_,_)=>await CheckMini();
-        Activated+=(_,_)=>{if(!guest&&!Program.Test)File.WriteAllText(Path.Combine(Program.Root,"last"),id);};
+        Activated+=(_,_)=>{if(IsLive)State(true);if(!guest&&!Program.Test)File.WriteAllText(Path.Combine(Program.Root,"last"),id);};
         FormClosing+=OnExit;
         FormClosed+=(_,_)=>{miniWatch.Dispose();idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
         gestures.Tick+=Gesture;
@@ -124,7 +131,7 @@ internal sealed partial class Browser:Form
             string mime=Path.GetExtension(asset) switch{
                 ".html"=>"text/html; charset=utf-8",".css"=>"text/css; charset=utf-8",
                 ".js"=>"text/javascript; charset=utf-8",".woff2"=>"font/woff2",
-                ".webp"=>"image/webp",".png"=>"image/png",".svg"=>"image/svg+xml",_=>"application/octet-stream"};
+                ".gif"=>"image/gif",".webp"=>"image/webp",".png"=>"image/png",".svg"=>"image/svg+xml",_=>"application/octet-stream"};
             var stream=typeof(Browser).Assembly.GetManifestResourceStream("Assets."+asset);
             if(stream==null){e.Response=c.Environment.CreateWebResourceResponse(null,404,"Not Found","Content-Length: 0");return;}
             e.Response=c.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: "+mime+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store");
@@ -152,7 +159,40 @@ internal sealed partial class Browser:Form
     void Toast(string text,int mood=0)=>Send(new{kind="toast",text,mood});
     void Panel(string panel)=>Send(new{kind="panel",panel});
     void Dirty(){if(!guest && !write.Enabled)write.Start();}
-    void Save(){if(!guest)try{m.Save(StateFile);}catch(Exception e){Program.Error(e);}}
+    IEnumerable<Browser> Siblings()=>Program.Windows.Values.Where(x=>x!=this&&x.dir==dir&&!x.closing&&!x.IsDisposed);
+    void Save(){
+        if(guest)return;
+        try{
+            var rest=Siblings().ToList();
+            var pages=rest.SelectMany(x=>x.m.Tabs).ToList();
+            if(!closing||pages.Count==0)pages.InsertRange(0,m.Tabs);
+            if(pages.Count==0)return;
+            var copy=m.WindowCopy(pages.DistinctBy(p=>p.Id).ToList());
+            if(pages.Any(p=>p.Id==m.Active)){copy.Active=m.Active;copy.Space=m.Space;}
+            copy.Save(StateFile);
+        }catch(Exception e){Program.Error(e);}
+    }
+    void Detach(Page tab){
+        if(!m.Tabs.Contains(tab)||transferTabs.ContainsValue(tab.Id)||tab==miniPage||!Addresses.Http(tab.Url)&&tab.Url!=""){
+            Toast(T("Эту вкладку пока нельзя перенести","This tab cannot move right now"));return;
+        }
+        var copy=new Page{Url=tab.Url,Id=Guid.NewGuid().ToString("N"),Title=tab.Title,Pin=tab.Pin,Muted=tab.Muted,Zoom=tab.Zoom,Group=tab.Group,Space=tab.Space};
+        var win=new Browser(id,dir,name,guest,this,copy);
+        Program.Track(win.windowId,win,dir,guest);
+        var where=Screen.FromPoint(Cursor.Position).WorkingArea;
+        if(!Program.Test){
+            win.StartPosition=FormStartPosition.Manual;
+            win.Size=new Size(Math.Min(where.Width,Width),Math.Min(where.Height,Height));
+            win.Location=new Point(Math.Clamp(Cursor.Position.X-120,where.Left,Math.Max(where.Left,where.Right-win.Width)),
+                Math.Clamp(Cursor.Position.Y-20,where.Top,Math.Max(where.Top,where.Bottom-win.Height)));
+        }
+        win.onReady=()=>{
+            if(!IsLive||!m.Tabs.Contains(tab)||tab.Url!=copy.Url)return;
+            if(tab.Busy&&tab.DownloadOnly)return;
+            Remove(tab,detaching:true);
+        };
+        win.Show();
+    }
     bool stateQueued,statePending;
     void State(bool data=false){
         if(!IsLive||m.Tabs.Count==0)return;
@@ -178,14 +218,14 @@ internal sealed partial class Browser:Form
     }
     void PublishState(bool data){
         var a=Active;
-        var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?" · Guest":" · "+name);
+        var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?T(" · Инкогнито"," · Incognito"):" · "+name);
         if(Text!=caption)Text=caption;
-        Send(new{kind="state",name,guest,mini=miniPage?.Id,hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Quick,quickArt=TilePaths(),wallPath,m.Marks,m.Closed,history=m.History.Take(500)}:null});
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,m.Marks,m.Searches,m.Closed,history=m.History.Take(500)}:null});
     }
     void Full(){
         if(!full){
@@ -207,27 +247,53 @@ internal sealed partial class Browser:Form
         foreach(var page in m.Tabs)page.Translation?.Cancel();
         miniWatch.Stop();idle.Stop();write.Stop();
         m.Prefs["max"]=(full?oldState:WindowState)==FormWindowState.Maximized?"1":"0";
-        if(m.On("clear")&&!guest){
+        if(m.On("clear")&&!guest&&!Siblings().Any()){
             e.Cancel=true;
             try{await Clear(true);}catch(Exception ex){Program.Error(ex);}
             lockedClose=true;ready=false;Save();BeginInvoke(Close);return;
         }
         ready=false;Save();
     }
+    Rectangle overlay;
+    void ClipSite(Control view){
+        var cut=Rectangle.Intersect(view.Bounds,overlay);
+        if(cut.Width<=0||cut.Height<=0){
+            if(view.Region!=null){view.Region=null;view.Tag=null;}
+            return;
+        }
+        var bounds=overlay;
+        bounds.Offset(-view.Left,-view.Top);
+        if(view.Tag is ValueTuple<Rectangle,Size> tag&&tag==(bounds,view.Size))return;
+        var region=new Region(view.ClientRectangle);
+        int d=Math.Clamp(36*DeviceDpi/96,1,Math.Min(bounds.Width,bounds.Height));
+        using var shape=new System.Drawing.Drawing2D.GraphicsPath();
+        shape.AddArc(bounds.Left,bounds.Top,d,d,180,90);
+        shape.AddArc(bounds.Right-d,bounds.Top,d,d,270,90);
+        shape.AddArc(bounds.Right-d,bounds.Bottom-d,d,d,0,90);
+        shape.AddArc(bounds.Left,bounds.Bottom-d,d,d,90,90);
+        shape.CloseFigure();region.Exclude(shape);
+        view.Region=region;view.Tag=(bounds,view.Size);
+    }
+    Rectangle sideBox;
+    Page? sidePage;
     void LayoutViews(){
         if(!IsLive)return;
         var a=Active;var b=Other;
-        PlaceDivider(b!=null);LayoutMusic();
+        PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();
         foreach(var t in m.Tabs){
             if(t.View is not {} v)continue;
-            bool show=!t.DownloadOnly&&(t==a||t==b)&&viewport.Width>0&&viewport.Height>0&&t.Error=="";
+            bool side=t==sidePage&&t!=a&&t!=b&&sideBox.Width>0&&sideBox.Height>0;
+            bool show=!t.DownloadOnly&&(side||(t==a||t==b)&&viewport.Width>0&&viewport.Height>0)&&t.Error=="";
             if(show){
-                var rect=viewport;
-                if(b!=null){
+                var rect=side?sideBox:viewport;
+                if(!side&&b!=null){
                     if(t==b){rect.X+=LeftWidth+DividerWidth;rect.Width=Math.Max(1,viewport.Right-rect.Left);}
                     else rect.Width=LeftWidth;
                 }
                 if(v.Bounds!=rect)v.Bounds=rect;
+                if(!side)ClipSite(v);
+                else if(v.Region!=null){v.Region=null;v.Tag=null;}
+                if(t.Sleeping&&t.Core is {} suspended){suspended.Resume();t.Sleeping=false;}
                 if(exiting.Remove(t)||!v.Visible){v.BringToFront();v.Visible=true;}
             }else if(v.Visible&&!exiting.ContainsKey(t))_=HideView(t);
             SetMemory(t,t!=a&&t!=b&&CanSleep(t));
@@ -271,14 +337,15 @@ internal sealed partial class Browser:Form
             if(!IsLive||(t!=musicPage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
             t.View=v;
             v.KeyDown+=KeysDown;v.ZoomFactor=t.Zoom;
+            v.GotFocus+=(_,_)=>{if(IsLive&&extensionPopup&&extensionView?.Visible==true&&t.View==v)Panel("");};
             v.ZoomFactorChanged+=(_,_)=>{if(t.View==v){t.Zoom=v.ZoomFactor;State();Dirty();}};
             var c=v.CoreWebView2;
             c.Settings.IsWebMessageEnabled=false;
             AttachNotifications(t,c);
             c.Settings.IsReputationCheckingRequired=true;
             c.Settings.AreHostObjectsAllowed=false;
-            c.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords");
-            c.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill");
+            c.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords",true);
+            c.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill",true);
             c.IsMuted=t.Muted;
             c.IsMutedChanged+=(_,_)=>{if(t.View==v){t.Muted=c.IsMuted;Dirty();State();}};
             c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;SetMemory(t,CanSleep(t));State();}};
@@ -318,7 +385,9 @@ internal sealed partial class Browser:Form
                     using var icon=await c.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                     if(t.View!=v||icon==null||icon.Length>65536)return;
                     using var ms=new MemoryStream();await icon.CopyToAsync(ms);
-                    t.Icon="data:image/png;base64,"+Convert.ToBase64String(ms.ToArray());State();
+                    var encoded=Convert.ToBase64String(ms.ToArray());
+                    t.Icon="data:image/png;base64,"+encoded;
+                    if(m.Marks.Any(x=>x.Url==t.Url)){m.MarkIcons[t.Url]=encoded;Dirty();State(true);}else State();
                 }catch{}
             };
             c.NavigationCompleted+=async(_,e)=>{
@@ -339,6 +408,7 @@ internal sealed partial class Browser:Form
                     }
                 }
                 State();Dirty();LayoutViews();
+                if(ok&&t==Active&&!guest)_=DetectLogin(t);
             };
             c.NewWindowRequested+=(_,e)=>{
                 e.Handled=true;
@@ -349,7 +419,7 @@ internal sealed partial class Browser:Form
                 if(e.IsUserInitiated&&Addresses.Http(e.Uri)){
                     string url=e.Uri;
                     bool background=e.Name=="ayana-open-in-background";
-                    BeginInvoke(()=>{if(IsLive&&t.View==v)New(url,t.Space,background);});
+                    BeginInvoke(()=>{if(IsLive&&t.View==v)New(url,t.Space,background,t);});
                 }
             };
             c.WindowCloseRequested+=(_,_)=>BeginInvoke(()=>Remove(t));
@@ -394,7 +464,7 @@ internal sealed partial class Browser:Form
         LayoutViews();State();Dirty();
         if(t.Url==""){ui.Focus();Send(new{kind="focus"});}
         else if(t.View==null)_=LoadPage(t);
-        else t.View.Focus();
+        else{t.View.Focus();if(!guest&&!t.LoginForm)_=DetectLogin(t);}
     }
     // Tag just the trusted middle click. The regular new-window path checks the
     // user gesture and URL; web messages stay disabled on every site and frame.
@@ -410,23 +480,25 @@ internal sealed partial class Browser:Form
           },true)
         })()
         """;
-    void New(string url="",string? space=null,bool background=false){
+    void New(string url="",string? space=null,bool background=false,Page? opener=null){
         TabSound(true);
         var t=new Page{Url=url,Space=space??m.Space};
-        m.Tabs.Add(t);
+        if(background)m.Tabs.Insert(m.Tabs.IndexOf(opener??Active)+1,t);
+        else m.Tabs.Add(t);
         if(!background){SelectPage(t);return;}
         State();Dirty();
-        if(url!="")_=LoadPage(t,false);
+        if(url!=""&&!m.On("lazyTabs",true))_=LoadPage(t,false);
     }
-    void Remove(Page t,bool park=false){
+    void Remove(Page t,bool park=false,bool detaching=false){
         HideTabCard();
         if(t==musicPage){StopMusic();return;}
+        if(t==sidePage)sidePage=null;
         if(!m.Tabs.Contains(t))return;
-        if(t.Playing&&m.On("backgroundMusic",true)&&PlayerUrl(t.Url)&&musicPage is {Playing:false})StopMusic();
-        park=musicPage==null&&t.Core!=null&&PlayerUrl(t.Url)&&(park||t.Playing&&m.On("backgroundMusic",true));
-        if(!park)TabSound(false);
+        if(!detaching&&t.Playing&&m.On("backgroundMusic",true)&&PlayerUrl(t.Url)&&musicPage is {Playing:false})StopMusic();
+        park=!detaching&&musicPage==null&&t.Core!=null&&PlayerUrl(t.Url)&&(park||t.Playing&&m.On("backgroundMusic",true));
+        if(!park&&!detaching)TabSound(false);
         int i=m.Tabs.IndexOf(t);
-        if(!park&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
+        if(!park&&!detaching&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
         bool current=t.Id==m.Active;
         if(split==t.Id)split="";
         if(t==miniPage)SetMini(null);
@@ -449,7 +521,7 @@ internal sealed partial class Browser:Form
     string keepText="";
     string[] keepHosts=[];
     bool CanSleep(Page t){
-        if(t==musicPage||IsTelegram(t.Url)&&m.On("telegramAlerts",true)&&!guest)return false;
+        if(t==sidePage||t==musicPage||IsTelegram(t.Url)&&m.On("telegramAlerts",true)&&!guest)return false;
         if(t.View==null||t.Id==m.Active||t.Id==split||t==miniPage||t.Pin||t.Playing||t.Busy||transferTabs.ContainsValue(t.Id))return false;
         string sites=m.Get("keep");
         if(sites=="")return true;
@@ -466,17 +538,32 @@ internal sealed partial class Browser:Form
             page.LowMemory=low;
         }catch(Exception e) when(e is COMException or InvalidOperationException or NotImplementedException){}
     }
+    async Task SleepPage(Page t){
+        if(!CanSleep(t)||t.Suspending||t.Sleeping||t.Core is not {} core)return;
+        t.Suspending=true;
+        try{
+            for(int i=0;i<50&&exiting.ContainsKey(t);i++)await Task.Delay(20);
+            if(!IsLive||!CanSleep(t)||t.View?.Visible!=false||t.Core!=core)return;
+            SetMemory(t,true);
+            if(await core.TrySuspendAsync()&&IsLive&&t.Core==core){
+                if(!CanSleep(t)||t.View?.Visible==true)core.Resume();
+                else t.Sleeping=true;
+                State();
+            }
+        }catch(Exception e) when(e is InvalidOperationException or COMException or NotImplementedException){}
+        finally{t.Suspending=false;}
+    }
     void Hibernate(bool force=false){
         int minutes=m.On("eco")?2:m.Num("sleep",20);
         int limit=m.On("low")?3:m.Num("limit",12);
-        int count=m.Tabs.Count(t=>t.View!=null);
+        int count=m.Tabs.Count(t=>t.View!=null&&!t.Asleep&&!t.Suspending);
         if(count==0)return;
         bool changed=false;
         var now=DateTime.UtcNow;
-        foreach(var t in m.Tabs.Where(t=>t.View!=null).OrderBy(t=>t.Used)){
+        foreach(var t in m.Tabs.Where(t=>t.View!=null&&!t.Asleep&&!t.Suspending).OrderBy(t=>t.Used)){
             if(!CanSleep(t)){SetMemory(t,false);continue;}
             if(force||(limit>0&&count>limit)||(minutes>0&&(now-t.Used).TotalMinutes>=minutes)){
-                t.Drop();count--;changed=true;
+                _=SleepPage(t);count--;changed=true;
             }else SetMemory(t,true);
         }
         if(changed)State();

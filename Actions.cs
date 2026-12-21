@@ -30,7 +30,8 @@ internal sealed partial class Browser
         var cmd=Get("cmd");var v=Get("v");var k=Get("k");
         if(cmd=="ready"){
             ready=true;Wallpaper();State(true);idle.Start();
-            if(Program.Test){_=TestBrowser();return;}
+            onReady?.Invoke();onReady=null;
+            if(Program.Test&&!child){_=TestBrowser();return;}
             if(!guest&&ShouldLoadExtensions())_=LoadExtensionButtons();
             if(m.On("warm"))_=Engine();
             if(Program.UpdatedId is string updated){
@@ -39,17 +40,23 @@ internal sealed partial class Browser
                     T("AyanaBrowser обновлён до ","AyanaBrowser updated to ")+Versions.Current);
                 _=Task.Run(async()=>{await Task.Delay(3500);Updater.Clean(updated);});
             }
-            _=Updates(true);
+            if(!child)_=Updates(true);
             if(pendingLinks.Count>0){while(pendingLinks.TryDequeue(out var address))External(address);}
             else if(Active.Url!="")await LoadPage(Active);
             else Send(new{kind="focus"});
-            if(m.On("preload")&&!m.On("low")&&!m.On("eco"))
+            if(!m.On("lazyTabs",true)&&m.On("preload")&&!m.On("low")&&!m.On("eco"))
                 foreach(var t in m.Tabs.Where(x=>x!=Active&&x.Space==m.Space&&x.Url!="").Take(2).ToList())await LoadPage(t,false);
             return;
         }
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
+            case "telegramSide":{
+                var app=m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url)&&x.Space==m.Space);
+                if(app==Active||app!=null&&app==Other){Send(new{kind="closeSide"});return;}
+                if(app==null){app=new Page{Url="https://web.telegram.org/a/",Space=m.Space};m.Tabs.Add(app);Dirty();}
+                sidePage=app;State();LayoutViews();await LoadPage(app,false);return;
+            }
             case "telegram":
                 var telegram=m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url));
                 if(telegram==null)New("https://web.telegram.org/a/");else SelectPage(telegram);
@@ -59,11 +66,26 @@ internal sealed partial class Browser
             case "layout":
                 int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
                 if(cmd=="preview"){await ShowTabCard(v,new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h")),k=="vertical");return;}
+                overlay=j.TryGetProperty("dx",out _)?new Rectangle(Px("dx")+ui.Left,Px("dy")+ui.Top,Px("dw"),Px("dh")):Rectangle.Empty;
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
+                sideBox=j.TryGetProperty("sx",out _)?new Rectangle(Px("sx")+ui.Left,Px("sy")+ui.Top,Px("sw"),Px("sh")):Rectangle.Empty;
+                if(sideBox.Width<=0)sidePage=null;
                 musicBox=j.TryGetProperty("mx",out _)?new Rectangle(Px("mx")+ui.Left,Px("my")+ui.Top,Px("mw"),Px("mh")):Rectangle.Empty;
                 viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
             case "extView":await OpenExtensionView(v,k=="options");return;
             case "extClose":CloseExtensionView();return;
+            case "writeDoc":{
+                var doc=new DocumentNote(k,Short(Get("title"),100),Short(v,100000));
+                if(!Guid.TryParse(k,out _))return;
+                var pos=m.Documents.FindIndex(o=>o.Id==k);
+                if(pos<0)m.Documents.Insert(0,doc);else m.Documents[pos]=doc;
+                Dirty();return;
+            }
+            case "deleteDoc":
+                if(Confirm(T("Удалить заметку без возможности восстановления?","Permanently delete this note?"),T("Заметки","Notes"),T("Удалить","Delete"))){
+                    m.Documents.RemoveAll(o=>o.Id==k);Dirty();State(true);Send(new{kind="docDeleted",id=k});
+                }
+                return;
             case "note":m.Note=Short(v,100000);Dirty();return;
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
@@ -75,21 +97,41 @@ internal sealed partial class Browser
                 if(k is "keep" or "sleep" or "eco" or "low" or "limit")Hibernate();
                 if(k=="passwords"||k=="autofill")
                     foreach(var t in m.Tabs.Where(x=>x.Core!=null)){
-                        t.Core!.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords");
-                        t.Core.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill");
+                        t.Core!.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords",true);
+                        t.Core.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill",true);
                     }
                 if(k=="lang"&&m.Spaces.Count==1&&m.Space==(En?"Личное":"Personal")){
                     m.Space=m.Spaces[0]=T("Личное","Personal");foreach(var t in m.Tabs)t.Space=m.Space;
                 }
                 break;
+            case "quickMove":{
+                var tileFrom=m.Quick.FindIndex(x=>x.Url==v);var tileTo=m.Quick.FindIndex(x=>x.Url==k);
+                if(tileFrom<0||tileTo<0||tileFrom==tileTo)return;
+                var movedLink=m.Quick[tileFrom];m.Quick.RemoveAt(tileFrom);m.Quick.Insert(tileTo,movedLink);break;
+            }
+            case "quickEdit":{
+                var pos=m.Quick.FindIndex(x=>x.Url==Get("original"));
+                var destination=Addresses.Resolve(v,"");
+                if(pos<0||!Addresses.Http(destination)||destination==Addresses.Search(v.Trim(),"")||k.Trim()==""){Toast(T("Проверьте название и адрес","Check the name and URL"),3);return;}
+                var prev=m.Quick[pos];
+                if(prev.Url!=destination){
+                    if(m.Quick.Any(x=>x.Url==destination)){Toast(T("Адрес уже есть","Duplicate address"),3);return;}
+                    m.QuickArt.Remove(prev.Url);
+                }
+                m.Quick[pos]=new(Short(k,100),destination);Send(new{kind="quickSaved"});break;
+            }
             case "quickAdd":
                 var link=Addresses.Resolve(v,"");
                 if(Addresses.Http(link)&&m.Quick.All(x=>x.Url!=link))m.Quick.Add(new(Short(k,36),link));break;
             case "rename":
                 if(v.Trim().Length>0&&!guest){name=Short(v.Trim(),32);File.WriteAllText(Path.Combine(dir,"name"),name);}Profiles();break;
+            case "detach":if(m.Tabs.Find(p=>p.Id==v) is {} moved)Detach(moved);return;
             case "move":
                 var src=m.Tabs.Find(x=>x.Id==v);var dest=m.Tabs.Find(x=>x.Id==k);
-                if(src!=null&&dest!=null&&src!=dest){m.Tabs.Remove(src);m.Tabs.Insert(m.Tabs.IndexOf(dest),src);}break;
+                if(src!=null&&dest!=null&&src!=dest&&src.Space==dest.Space){
+                    m.Tabs.Remove(src);src.Pin=dest.Pin;
+                    m.Tabs.Insert(m.Tabs.IndexOf(dest)+(Get("after")=="True"?1:0),src);
+                }break;
             case "group":
                 if(m.Tabs.Find(x=>x.Id==k) is Page g)g.Group=Short(v,32);break;
             case "fault":if(Program.Test)Program.Report("JS ERROR "+v);return;
@@ -123,9 +165,11 @@ internal sealed partial class Browser
                 if(v==""||Addresses.Http(v))New(v,background:true);
                 return;
             case "home":Navigate("");return;
+            case "clearSearch":m.Searches.Clear();break;
             case "go":case "open":
                 var url=Addresses.Resolve(v,m.Get("engine"));
                 if(cmd=="go"&&a.Busy&&url==a.Url)return;
+                if(url==Addresses.Search(v.Trim(),m.Get("engine")))RememberSearch(v);
                 if(cmd=="open")New(url);else Navigate(url);return;
             case "back":if(c?.CanGoBack==true)c.GoBack();return;
             case "forward":if(c?.CanGoForward==true)c.GoForward();return;
@@ -148,7 +192,7 @@ internal sealed partial class Browser
             case "duplicate":New(t.Url);return;
             case "mute":t.Muted=!t.Muted;if(t.Core!=null)t.Core.IsMuted=t.Muted;break;
             case "pin":t.Pin=!t.Pin;SetMemory(t,CanSleep(t));break;
-            case "sleep":if(CanSleep(t))t.Drop();else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
+            case "sleep":if(CanSleep(t))await SleepPage(t);else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
             case "hibernate":Hibernate(true);return;
             case "splitRatio":if(int.TryParse(v,out var ratio))SetSplitRatio(ratio);return;
             case "splitBar":m.Prefs["splitBar"]=m.On("splitBar",true)?"0":"1";break;
@@ -164,7 +208,7 @@ internal sealed partial class Browser
                 if(m.Tabs.Find(x=>x.Space==label) is Page page)SelectPage(page);else New("",label);return;
             case "batch":
                 foreach(string u in m.Get("batch").Split('\n').Select(x=>x.Trim()).Where(Addresses.Http).Distinct().Take(10))
-                    if(!m.Tabs.Any(t=>t.Space==m.Space&&t.Url==u))New(u);
+                    if(!m.Tabs.Any(t=>t.Space==m.Space&&t.Url==u))New(u,background:true);
                 return;
             case "moveSpace":
                 if(m.Spaces.Contains(v)){t.Space=v;SelectPage(t);}return;
@@ -175,14 +219,17 @@ internal sealed partial class Browser
                 }break;
             case "mark":
                 if(!Addresses.Http(a.Url))return;
-                if(m.Marks.RemoveAll(x=>x.Url==a.Url)==0)m.Marks.Insert(0,new(a.Title,a.Url));
+                if(m.Marks.RemoveAll(x=>x.Url==a.Url)==0){
+                    m.Marks.Insert(0,new(a.Title,a.Url));
+                    if(a.Icon.StartsWith("data:image/png;base64,"))m.MarkIcons[a.Url]=a.Icon[22..];
+                }else m.MarkIcons.Remove(a.Url);
                 break;
-            case "delMark":m.Marks.RemoveAll(x=>x.Url==v);break;
+            case "delMark":m.MarkIcons.Remove(v);m.Marks.RemoveAll(x=>x.Url==v);break;
             case "delQuick":m.QuickArt.Remove(v);m.Quick.RemoveAll(x=>x.Url==v);break;
             case "delHistory":m.History.RemoveAll(x=>x.Url==v);break;
             case "clearHistory":
                 if(Confirm(T("Удалить журнал и список недавно закрытых вкладок?","Clear history and recently closed tabs?"),T("Очистить историю?","Clear history?"),T("Очистить","Clear"))){
-                    m.History.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
+                    translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
                 }break;
             case "clear":
                 if(Confirm(T("Закрыть страницы, удалить историю, кэш, разрешения и данные сайтов, включая авторизации?","Close pages and delete history, cache, permissions and site data including logins?"),T("Очистить данные?","Clear browsing data?"),T("Очистить","Clear")))await Clear(false);break;
@@ -195,7 +242,7 @@ internal sealed partial class Browser
                 return;
             case "profiles":Profiles();return;
             case "switch":if(Program.Profiles().Any(x=>x.Id==v))Program.Open(v);return;
-            case "guest":Program.Open("guest-"+Guid.NewGuid().ToString("N"),T("Гость","Guest"),true);return;
+            case "guest":Program.Open("guest-"+Guid.NewGuid().ToString("N"),T("Инкогнито","Incognito"),true);return;
             case "create":if(v.Trim()!="")Program.Open(Guid.NewGuid().ToString("N"),Short(v.Trim(),32));Profiles();return;
             case "lock":
                 if(guest)return;
@@ -219,7 +266,8 @@ internal sealed partial class Browser
             case "updates":await Updates(false);return;
             case "cancelUpdate":updateStop?.Cancel();return;
             case "cancelSuggest":suggestStop?.Cancel();return;
-            case "searchText":if(!string.IsNullOrWhiteSpace(v))Navigate(Addresses.Search(v,m.Get("engine")));return;
+            case "aiSearch":RememberSearch(v);Navigate(Addresses.Search(v.Trim(),"https://www.google.com/search?udm=50&q={q}"));return;
+            case "searchText":RememberSearch(v);if(!string.IsNullOrWhiteSpace(v))Navigate(Addresses.Search(v,m.Get("engine")));return;
             case "storeInstall":await InstallStore(v);return;
             case "sponsor":await Sponsor();return;
             case "cancelSponsor":if(!storeAdding)sponsorRequest?.Cancel();return;
@@ -267,7 +315,7 @@ internal sealed partial class Browser
     async Task Clear(bool exiting){
         StopMusic();CloseNotices();
         foreach(var t in m.Tabs)t.Drop();
-        m.History.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
+        translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
         var p=await Profile();
         await p.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite|CoreWebView2BrowsingDataKinds.DiskCache|CoreWebView2BrowsingDataKinds.BrowsingHistory|CoreWebView2BrowsingDataKinds.DownloadHistory|CoreWebView2BrowsingDataKinds.Settings);
         if(!exiting)State(true);
@@ -288,6 +336,14 @@ internal sealed partial class Browser
         if(cmd=="wallReset")m.Prefs["wallMode"]="auto";
         wallPath=File.Exists(path)?"image/"+Guid.NewGuid().ToString("N"):"";
         if(cmd!=""){State(true);Dirty();}
+    }
+    void RememberSearch(string value){
+        var query=value.Trim();
+        if(guest||m.On("noHistory")||!m.On("rememberSearch",true)||query.Length is 0 or >180||query.Contains("://"))return;
+        m.Searches.RemoveAll(x=>x.Equals(query,StringComparison.OrdinalIgnoreCase));
+        m.Searches.Insert(0,query);
+        if(m.Searches.Count>150)m.Searches.RemoveRange(150,m.Searches.Count-150);
+        Dirty();State(true);
     }
 }
 

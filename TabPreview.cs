@@ -101,7 +101,7 @@ internal sealed partial class Browser
         var capture=RememberPreview(page);
         if(!capture.IsCompleted){
             view.SendToBack();
-            await Task.WhenAny(capture,Task.Delay(300));
+            await Task.WhenAny(capture,Task.Delay(previewPage==page?1500:300));
         }
         if(exiting.GetValueOrDefault(page)!=key)return;
         exiting.Remove(page);
@@ -145,7 +145,7 @@ internal sealed partial class Browser
         tabCard.Heading=page.Title!=""?page.Title:page.Url!=""?page.Url:T("Новая вкладка","New tab");
         tabCard.Address=Addresses.Http(page.Url)?new Uri(page.Url).IdnHost:"AyanaBrowser";
         tabCard.Status=page.Error!=""?T("Ошибка загрузки","Page error"):
-            page.Asleep?T("Вкладка выгружена","Sleeping tab"):
+            page.Sleeping?T("Вкладка спит","Sleeping tab"):page.Asleep?T("Загрузится при выборе","Loads when selected"):
             page.Url==""?T("Быстрый доступ","Quick access"):T("Загрузка…","Loading…");
         tabCard.Place(new Rectangle(x,y,width,height));tabCard.BringToFront();tabCard.Visible=true;
         if(core==null||page.Error!=""||page.Url==""||page.DownloadOnly)return;

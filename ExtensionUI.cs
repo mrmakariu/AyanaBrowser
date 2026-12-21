@@ -11,6 +11,7 @@ internal sealed partial class Browser
     int extensionGeneration,extensionSerial;
     WebView2? extensionView;
     string extensionId="";
+    bool extensionPopup;
     Rectangle extensionArea;
     Page? editorPage;
     string editorSource="";
@@ -97,6 +98,7 @@ internal sealed partial class Browser
             string PathOf(JsonElement el)=>el.ValueKind==JsonValueKind.String?ExtensionFile(el.GetString()!):"";
             var root=doc.RootElement;
             var action=At(root,"action");
+            if(action.ValueKind!=JsonValueKind.Object)action=At(root,"browser_action");
             var popup=PathOf(At(action,"default_popup"));
             if(popup=="")popup=PathOf(At(At(root,"side_panel"),"default_path"));
             var options=PathOf(At(At(root,"options_ui"),"page"));
@@ -163,7 +165,7 @@ internal sealed partial class Browser
         extensionSerial++;
         var view=extensionView;
         editorPage=null;editorSource="";
-        extensionView=null;extensionId="";view?.Dispose();
+        extensionView=null;extensionPopup=false;extensionId="";view?.Dispose();
     }
     async Task OpenExtensionView(string id,bool options){
         CloseExtensionView();
@@ -187,7 +189,7 @@ internal sealed partial class Browser
             Toast(T("Не удалось открыть интерфейс расширения.","Could not open extension panel."),2);
         }
         try{
-            extensionId=id;
+            extensionId=id;extensionPopup=!options;
             var view=await CreateView();
             if(serial!=extensionSerial||!IsLive||closing){view.Dispose();return;}
             extensionView=view;
@@ -213,6 +215,10 @@ internal sealed partial class Browser
             core.NewWindowRequested+=(_,e)=>{e.Handled=true;OpenLink(e.Uri,e.IsUserInitiated);};
             core.WindowCloseRequested+=(_,_)=>{if(IsLive&&serial==extensionSerial)Panel("");};
             core.NavigationCompleted+=(_,e)=>{
+                if(e.IsSuccess&&IsLive&&serial==extensionSerial&&view.Visible){
+                    if(!Program.Test&&Form.ActiveForm==this)view.Focus();
+                    Send(new{kind="extensionReady",id});
+                }
                 if(!e.IsSuccess&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled&&IsLive)
                     BeginInvoke(Failure);
             };

@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="workspace.css">
 <script src="workspace.js" defer></script>
+<link rel="stylesheet" href="interact.css"><script src="interact.js" defer></script>
+<link rel="stylesheet" href="living.css">
 <script src="chat.js" defer></script>
 <script src="icons.js" defer></script><script src="app.js" defer></script></head>
 <body>
@@ -18,7 +20,7 @@
 <div id="splitbar" hidden></div>
 <div id="notice" role="status" hidden></div>
 <div id="workspace">
-<aside id="rail"></aside><div id="vertical"></div>
+<aside id="rail"></aside><div id="vertical"></div><div id="tabGrip" role="separator" aria-label="Ширина вкладок" aria-orientation="vertical" tabindex="0"></div>
 <main id="stage">
 <section id="home">
 <div id="banner"><div id="hero"></div><div class="seasonFX" aria-hidden="true"></div><div id="greet"></div><div id="talk"></div><button id="custom" data-panel="appearance"></button></div>
@@ -27,6 +29,6 @@
 <section id="error" role="status" hidden></section>
 <section id="other-error" role="status" hidden></section>
 </main>
-<aside id="drawer" hidden><div id="panelHead"></div><div id="body"></div></aside>
+<aside id="drawer" hidden><div id="paneGrip" role="separator" aria-orientation="vertical" aria-label="Ширина панели" tabindex="0"></div><div id="panelHead"></div><div id="body"></div></aside>
 </div>
 <div id="toast" hidden></div></body></html>

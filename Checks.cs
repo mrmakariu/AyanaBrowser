@@ -52,7 +52,7 @@ internal sealed partial class Browser
             }
             return false;
         }
-        Check(await Loaded()&&extensionView!.Left>=viewport.Right-1&&extensionView.Width>150,"Isolated extension panel "+id);
+        Check(await Loaded()&&overlay.Contains(extensionView!.Bounds)&&extensionView.Width>150&&extensionView.Left<viewport.Right,"Isolated extension panel "+id);
         if(manual){
             Check(await extensionView!.CoreWebView2.ExecuteScriptAsync("document.querySelector('button').click(); document.title")=="\"Clicked\"","User interface invokes real extension script");
             await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=pinExt]').click()");
@@ -86,17 +86,17 @@ internal sealed partial class Browser
         foreach(var (hour,key) in new[]{(7,"morning"),(14,"day"),(19,"evening"),(23,"night")}){
             await shell.ExecuteScriptAsync($"clock(new Date(2026,1,1,{hour},15));window.imageTest=new Image();imageTest.src=$('#hero').dataset.art");
             await Preview(key);
-            Check(await Is($"imageTest.naturalWidth>1800&&$('#hero').dataset.art==='scene-{key}.webp'&&$('#time').innerText==='{hour:00}:15'"),"Decoded Ayana background "+key);
+            Check(await Is($"imageTest.naturalWidth>1800&&$('#hero').dataset.art==='scene-winter-{key}.webp'&&$('#time').innerText==='{hour:00}:15'"),"Decoded Ayana background "+key);
         }
         await shell.ExecuteScriptAsync("show('menu');clock(new Date(2026,1,1,7,30))");
         await Preview("menu");
         Check(await Is("$('#menuScene').dataset.art===$('#hero').dataset.art&&$('#menuScene').innerText.includes('07:30')"),"Main menu and home use the same local time");
         await shell.ExecuteScriptAsync("$('#menuScene').click()");
         await Preview("themes");
-        Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.wallTile:not(.seasonTile) img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
+        Check(await Is("panel==='appearance'&&[...document.querySelectorAll('.yearTile img')].filter(o=>o.naturalWidth>0).length===4"),"All four artwork thumbnails are available");
         Check(await Is("document.querySelectorAll('.seasonTile img').length===4&&[...document.querySelectorAll('.seasonTile img')].every(x=>x.naturalWidth===444)"),"Four seasonal choices decode");
-        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=season]').click()");
-        await Until(()=>m.Get("wallMode")=="season");await Task.Delay(240);
+        await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=calendar]').click()");
+        await Until(()=>m.Get("wallMode")=="calendar");await Task.Delay(240);
         Check(await Is("Array.from({length:12},(_,i)=>seasonFor(new Date(2026,i,1))).join(',')==='winter,winter,spring,spring,spring,summer,summer,summer,autumn,autumn,autumn,winter'"),"All twelve months select the expected local season");
         await shell.ExecuteScriptAsync("show()");
         foreach(var (month,key) in new[]{(11,"winter"),(3,"spring"),(7,"summer"),(9,"autumn")}){
@@ -131,7 +131,7 @@ internal sealed partial class Browser
         Check(await Is("document.querySelector('#quick img').naturalWidth>0 && document.querySelector('.tab.active img').naturalWidth>0 && !JSON.stringify([S.tabs,D.quickArt]).includes('iVBOR')"),"Local tile and favicon resources replace inline image payloads");
         await shell.ExecuteScriptAsync("post('pref','auto','wallMode')");
         await Until(()=>m.Get("wallMode")=="auto");await Task.Delay(150);
-        Check(File.Exists(path)&&await Is("sceneSource(5)==='scene-morning.webp'&&sceneSource(22)==='scene-night.webp'"),"Switching to the schedule keeps the user wallpaper available");
+        Check(File.Exists(path)&&await Is("sceneSource(5,new Date(2026,3,1))==='scene-morning.webp'&&sceneSource(22,new Date(2026,8,2))==='scene-autumn-night.webp'"),"Switching to the schedule keeps the user wallpaper available");
         Active.Icon="";m.QuickArt.Clear();Wallpaper("wallReset");m.Prefs.Remove("wallMode");
         m.Prefs["decor"]="0";State(true);await Task.Delay(200);
         Check(await Is("!$('#hero').dataset.art&&$('#banner').classList.contains('plain')"),"Artwork can be disabled");
@@ -216,23 +216,26 @@ internal sealed partial class Browser
         }finally{fixtureChat=null;}
     }
     async Task TestMiddle(){
-        var first=Active;var page=first.Core!;int count=m.Tabs.Count;
+        var first=Active;var page=first.Core!;int count=m.Tabs.Count;int pos=m.Tabs.IndexOf(first)+1;
         await page.ExecuteScriptAsync("document.body.insertAdjacentHTML('beforeend','<a id=\"middleTest\" style=\"position:fixed;left:1px;top:1px;z-index:2147483647;width:200px;height:80px\" href=\"/middle\"><span>Background tab</span></a>')");
         await Task.Delay(200);
         foreach(var type in new[]{"mousePressed","mouseReleased"})
             await page.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=25,y=19,button="middle",clickCount=1,buttons=type=="mousePressed"?4:0}));
         await Until(()=>m.Tabs.Count>count,4000);
-        await Until(()=>m.Tabs.Last().Core!=null&&!m.Tabs.Last().Busy);
-        var added=m.Tabs.Last();
+        Check(m.Tabs[pos].View==null&&Active==first,"Deferred tab stays unloaded next to opener");
+        await LoadPage(m.Tabs[pos],false);
+        await Until(()=>m.Tabs[pos].Core!=null&&!m.Tabs[pos].Busy);
+        var added=m.Tabs[pos];
         Check(m.Tabs.Count==count+1&&Active==first&&first.View!.Visible&&!added.View!.Visible&&added.Url==FixtureUrl+"middle"&&added.Title=="Ayana web test","A real middle click opens exactly one loaded web tab in the background");
         await ShowTabCard(added.Id,new Rectangle(100,0,180,40),false);
+        await Until(()=>tabCard.Picture!=null,3000);
         Check(tabCard.Picture!=null&&Active==first&&!added.View!.Visible,"Preview for a never-selected background tab preserves focus");
         HideTabCard();Remove(added);
         await page.ExecuteScriptAsync("document.getElementById('middleTest').remove()");
         await ui.CoreWebView2.ExecuteScriptAsync("(()=>{const el=document.createElement('div');el.innerHTML=tile({url:'https://test.ayana.invalid/speed',title:'Test'},false);document.body.append(el);el.firstChild.dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true}));el.remove()})()");
-        await Until(()=>m.Tabs.Count==count+1&&!m.Tabs.Last().Busy&&m.Tabs.Last().Core!=null);
-        Check(Active==first&&m.Tabs.Last().Url==FixtureUrl+"speed","Middle button on a Speed Dial tile preserves selection");
-        Remove(m.Tabs.Last());
+        await Until(()=>m.Tabs.Count==count+1&&m.Tabs[pos].View==null);
+        Check(Active==first&&m.Tabs[pos].Url==FixtureUrl+"speed","Middle button on a Speed Dial tile preserves selection");
+        Remove(m.Tabs[pos]);
     }
     async Task TestTabCard(){
         var shell=ui.CoreWebView2;
@@ -553,6 +556,11 @@ internal sealed partial class Browser
         await Translate();
         Check(Active.TranslationKey!=""&&await c.ExecuteScriptAsync("document.querySelector('button').click();clicked===1&&document.querySelector('article b').textContent==='Перевод'&&document.querySelector('button').childElementCount===0&&document.querySelector('textarea').value==='private'")=="true","In-place translation preserves actions, escapes markup and excludes fields");
         await Translate();fixtureAnswer=null;
+        int batches=0;m.Prefs["translator"]="cloud";
+        testMachine=words=>{batches++;return words.Select(x=>"MT "+x).ToArray();};
+        await Translate();await Translate();await Translate();
+        Check(batches==1&&await c.ExecuteScriptAsync("document.querySelector('article b').textContent==='MT Test'")=="true","Machine translation reuses cached text");
+        await Translate();testMachine=null;m.Prefs.Remove("translator");
         Check(Active.TranslationKey==""&&await c.ExecuteScriptAsync("document.querySelector('article b').textContent==='Test'")=="true","Restore original page text");
         Check(await ui.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('#tools [data-cmd=translate]')")=="true","Translate button next to extensions");
         var pipe="ayana-check-"+Guid.NewGuid().ToString("N");

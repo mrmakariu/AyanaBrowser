@@ -45,9 +45,72 @@ internal sealed partial class Browser
         return (added,skipped);
     }
     [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
+    HashSet<string>? loginSites;
+    DateTime loginVersion;
+    string LoginOrigin(Page page){
+        if(guest||!m.On("autofill",true)||page.Busy||page.Error!=""||page.Core is not {} core||
+           !Addresses.Http(page.Url)||!page.Url.StartsWith("https://",StringComparison.OrdinalIgnoreCase)||
+           !Addresses.Http(core.Source))return "";
+        var origin=new Uri(page.Url).GetLeftPart(UriPartial.Authority);
+        return new Uri(core.Source).GetLeftPart(UriPartial.Authority)==origin?origin:"";
+    }
+    bool HasLogin(Page page){
+        if(guest||!page.LoginForm||!m.On("autofill",true)||!File.Exists(VaultPath))return false;
+        try{
+            var version=File.GetLastWriteTimeUtc(VaultPath);
+            if(loginSites==null||version!=loginVersion){
+                loginSites=ReadVault().Select(o=>o.Site).ToHashSet();
+                loginVersion=version;
+            }
+            return loginSites.Contains(LoginOrigin(page));
+        }catch{return false;}
+    }
+    const string LoginFormScript="""
+        const visible=x=>x&&!x.disabled&&!x.readOnly&&x.getClientRects().length&&getComputedStyle(x).visibility==='visible'&&getComputedStyle(x).opacity!=='0'
+        const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible)
+        const pw=passwords.length===1&&passwords[0]
+        if(!pw||pw.autocomplete.includes('new-password'))return false
+        const form=pw.form
+        if(form&&(new URL(form.action,location.href).origin!==site||form.method.toLowerCase()!=='post'))return false
+        const fields=[...(form?form.elements:document.querySelectorAll('input'))].filter(x=>x instanceof HTMLInputElement&&visible(x)&&['text','email','tel'].includes(x.type)&&x.compareDocumentPosition(pw)&4)
+        const user=fields.find(x=>x.autocomplete.includes('username')||x.type==='email'||/login|username|email/i.test(x.name))||fields.at(-1)
+        """;
+    async Task DetectLogin(Page page){
+        if(!File.Exists(VaultPath)||LoginOrigin(page) is not {Length:>0} origin||page.Core is not {} core)return;
+        var nav=page.NavigationId;
+        try{
+            foreach(int delay in new[]{150,1500,4000}){
+                await Task.Delay(delay);
+                if(!IsLive||page!=Active||page.Core!=core||page.NavigationId!=nav||LoginOrigin(page)!=origin)return;
+                var found=await core.ExecuteScriptAsync("(()=>{const site=location.origin;\n"+LoginFormScript+"\nreturn true})()");
+                if(found=="true"&&page.Core==core&&page.NavigationId==nav){page.LoginForm=true;State();return;}
+            }
+        }catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException){}
+    }
+    async Task<bool> FillLogin(Page page,Login entry){
+        if(page!=Active||LoginOrigin(page)!=entry.Site||entry.Site==""||page.Core is not {} core)return false;
+        var origin=JsonSerializer.Serialize(entry.Site);
+        var apply="""
+            if(pw.value||user?.value&&user.value!==account)return false
+            function put(field,value){
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value)
+                for(const name of ['input','change'])field.dispatchEvent(new Event(name,{bubbles:true}))
+            }
+            if(user&&account)put(user,account)
+            if(!pw.isConnected||pw.type!=='password'||location.origin!==site||pw.form!==form||!visible(pw))return false
+            put(pw,secret)
+            return true
+            """;
+        var script="((site,account,secret)=>{if(location.origin!==site||!isSecureContext||window!==top)return false;\n"+
+            LoginFormScript+"\n"+apply+"\n})("+origin+","+JsonSerializer.Serialize(entry.User)+","+JsonSerializer.Serialize(entry.Secret)+")";
+        return await core.ExecuteScriptAsync(script)=="true";
+    }
     void Vault(bool current=false){
         if(guest)return;
+        var page=Active;
+        var origin=current?LoginOrigin(page):"";
         var rows=ReadVault();
+        if(origin!=""&&rows.Any(x=>x.Site==origin))rows=rows.Where(x=>x.Site==origin).ToList();
         if(rows.Count==0){
             AyanaDialog.Info(this,T("Пока нет аккаунтов","No accounts yet"),T("Выберите «Импорт и экспорт» и загрузите файл паролей CSV из Opera GX.","Open Import and export and choose a password CSV from Opera GX."),m);
             Panel("sources");return;
@@ -71,7 +134,10 @@ internal sealed partial class Browser
                 FlatStyle=FlatStyle.Flat,BackColor=primary?accent:field,ForeColor=primary?background:foreground};
             b.FlatAppearance.BorderSize=0;actions.Controls.Add(b);return b;
         }
-        var copy=ActionButton(T("Скопировать пароль","Copy password"),true);
+        var fill=ActionButton(T("Заполнить","Fill"),true);
+        fill.Visible=origin!=""&&rows.Any(x=>x.Site==origin);
+        if(fill.Visible){header.Text=T("Вход · ","Sign in · ")+origin;actions.WrapContents=true;actions.Height=116;}
+        var copy=ActionButton(T("Скопировать пароль","Copy password"),!fill.Visible);
         var login=ActionButton(T("Скопировать логин","Copy username"));
         var open=ActionButton(T("Открыть сайт","Open website"));
         var close=ActionButton(T("Закрыть","Close"));
@@ -79,6 +145,7 @@ internal sealed partial class Browser
         var data=new List<Login>();
         void Selection(){
             copy.Enabled=open.Enabled=list.SelectedIndex>=0;
+            fill.Enabled=list.SelectedIndex>=0&&data[list.SelectedIndex].Site==origin;
             login.Enabled=copy.Enabled&&data[list.SelectedIndex].User.Length>0;
         }
         void Filter(){
@@ -108,6 +175,15 @@ internal sealed partial class Browser
                 timer.Start();form.Close();Toast(T("Скопировано на 30 секунд","Copied for 30 seconds"));
             }catch(ExternalException){AyanaDialog.Info(form,"AyanaBrowser",T("Буфер обмена занят.","Clipboard is busy."),m);}
         }
+        fill.Click+=async(_,_)=>{
+            if(list.SelectedIndex<0)return;
+            var entry=data[list.SelectedIndex];fill.Enabled=false;
+            try{
+                if(await FillLogin(page,entry)){form.Close();return;}
+                status.Text=T("Нужна пустая форма входа на этом же HTTPS-сайте.","Use an empty login form on the same HTTPS site.");
+            }catch{status.Text=T("Страница изменилась. Откройте форму ещё раз.","Page changed. Reopen the form.");}
+            finally{if(!form.IsDisposed)Selection();}
+        };
         login.Click+=(_,_)=>CopyField(false);copy.Click+=(_,_)=>CopyField(true);
         open.Click+=(_,_)=>{if(list.SelectedIndex>=0){var site=data[list.SelectedIndex].Site;form.Close();New(site);}};
         close.Click+=(_,_)=>form.Close();close.DialogResult=DialogResult.Cancel;form.CancelButton=close;

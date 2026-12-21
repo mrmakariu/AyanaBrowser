@@ -1,0 +1,18 @@
+.seasonRow{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;background:var(--field);border-radius:13px;padding:4px;margin-top:12px}
+.seasonRow button{font-size:12px;font-weight:700;min-width:0;padding:8px 0;color:var(--muted);border-radius:10px}
+.seasonRow button:hover,.seasonRow [aria-pressed=true]{color:var(--a);background:var(--tint)}
+.yearTile{border-radius:14px}
+.yearTile img{height:auto;aspect-ratio:2.1;object-position:72% 45%}
+.yearTile span{padding:9px 12px}
+.yearTile.wallNow:after{content:'';position:absolute;bottom:13px;right:13px;width:7px;height:7px;border-radius:50%;background:var(--a);box-shadow:0 0 8px var(--a)}
+.oldGallery{margin:12px 0}
+.oldGallery summary{cursor:pointer;padding:9px 1px;color:var(--muted);font-weight:700}
+.oldGallery summary:hover{color:var(--a)}
+#hero{overflow:hidden}
+#hero>i{z-index:2;animation-duration:.65s}
+#menuScene:before{z-index:-1}
+@container(min-width:890px){
+ #banner:has(#hero[data-art="scene-autumn-night.webp"]) #greet{width:min(35%,570px)}
+}
+.windowRain .seasonFX{display:none}
+body[data-season=summer]:is([data-tone=day],[data-tone=morning]) .seasonFX i{background:#fffcdd;box-shadow:0 0 7px 2px #fffaca85;scale:.52}

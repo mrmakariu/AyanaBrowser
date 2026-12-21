@@ -68,6 +68,7 @@ function expandMusic(expand){
  musicOpen=expand
  if(panel!=='spotify')return
  $('#drawer').classList.toggle('musicWide',expand)
+ restorePaneSize()
  paintMusic();layout()
 }
 function startMusic(){

@@ -9,9 +9,9 @@ internal sealed partial class Browser
     readonly Dictionary<string,(string Path,string Data)> tiles=new(StringComparer.Ordinal);
     string wallPath="";
     Dictionary<string,string> TilePaths(){
-        foreach(var old in tiles.Keys.Where(key=>!m.QuickArt.ContainsKey(key)).ToArray())tiles.Remove(old);
+        foreach(var old in tiles.Keys.Where(key=>!m.QuickArt.ContainsKey(key)&&!m.MarkIcons.ContainsKey(key)).ToArray())tiles.Remove(old);
         var links=new Dictionary<string,string>(m.QuickArt.Count,StringComparer.Ordinal);
-        foreach(var (url,png) in m.QuickArt){
+        foreach(var (url,png) in m.QuickArt.Concat(m.MarkIcons.Where(x=>!m.QuickArt.ContainsKey(x.Key)))){
             if(!png.StartsWith("iVBOR",StringComparison.Ordinal)){tiles.Remove(url);continue;}
             if(!tiles.TryGetValue(url,out var prior)||prior.Data!=png)
                 tiles[url]=("image/"+Guid.NewGuid().ToString("N"),png);

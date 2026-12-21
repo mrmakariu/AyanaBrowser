@@ -101,13 +101,16 @@ internal static class Program
         var nf=Path.Combine(dir,"name");
         if(!File.Exists(nf)) File.WriteAllText(nf,name??"Основной");
         var b=new Browser(id,dir,File.ReadAllText(nf),guest);
+        Track(id,b,dir,guest);
+        b.Show();return true;
+    }
+    internal static void Track(string id,Browser b,string dir,bool guest){
         Windows.Add(id,b);
         b.FormClosed+=(_,_)=>{
             Windows.Remove(id);
-            if(guest) { var cleanup=new Thread(()=>Cleanup(dir));cleanup.Start(); }
+            if(guest&&!Windows.Values.Any(x=>x.ProfileFolder==dir))new Thread(()=>Cleanup(dir)).Start();
             if(Windows.Count==0)Application.ExitThread();
         };
-        b.Show();return true;
     }
     internal static string? Password(string title,Form? owner=null,Model? model=null){
         owner??=Form.ActiveForm;
@@ -129,21 +132,31 @@ internal static class Program
 }
 internal record Link(string Title,string Url,string Date="");
 internal record Todo(string Text,bool Done);
+internal sealed record DocumentNote(string Id,string Title,string Text);
 internal sealed class Model
 {
+    internal Model WindowCopy(List<Page> pages){
+        var copy=(Model)MemberwiseClone();copy.Tabs=pages;
+        copy.Active=pages[0].Id;copy.Space=pages[0].Space;return copy;
+    }
     public bool? HasExtensions{get;set;}
     public Dictionary<string,string> ExtensionFolders{get;set;}=new();
     public Dictionary<string,string> Prefs{get;set;}=new();
     public List<Link> Playlists{get;set;}=[];
+    public Dictionary<string,string> MarkIcons{get;set;}=new();
     public List<Link> Marks{get;set;}=[];
+    public List<string> Searches{get;set;}=[];
     public List<Link> History{get;set;}=[];
     public List<Link> Closed{get;set;}=[];
     public List<Link> Quick{get;set;}=[new("YouTube","https://www.youtube.com/"),new("Telegram","https://web.telegram.org/"),new("GitHub","https://github.com/"),new("Reddit","https://www.reddit.com/"),new("Twitch","https://www.twitch.tv/"),new("Wikipedia","https://www.wikipedia.org/")];
     public Dictionary<string,string> QuickArt{get;set;}=new();
     public List<string> Spaces{get;set;}=["Личное"];
     public string Space{get;set;}="Личное";
+    public List<DocumentNote> Documents{get;set;}=[];
     public List<Todo> Todos{get;set;}=[];
-    public string Note{get;set;}="";
+    sealed class SharedText{public string Value="";}
+    readonly SharedText sharedNote=new();
+    public string Note{get=>sharedNote.Value;set=>sharedNote.Value=value;}
     public List<Page> Tabs{get;set;}=[];
     public string Active{get;set;}="";
     public long Blocked{get;set;}
@@ -164,11 +177,12 @@ internal sealed class Page
     public bool Pin{get;set;}
     public bool Muted{get;set;}
     public double Zoom{get;set;}=1;
-    public bool Asleep=>View==null && Url!="" && Error=="" && !Busy;
+    [JsonIgnore] public bool Sleeping,Suspending;
+    public bool Asleep=>Sleeping||View==null && Url!="" && Error=="" && !Busy;
     [JsonIgnore] public readonly HashSet<CoreWebView2Frame> Frames=[];
     [JsonIgnore] public WebView2? View;
     [JsonIgnore] public DateTime Used=DateTime.UtcNow;
-    [JsonIgnore] public bool Busy,Playing,LowMemory;
+    [JsonIgnore] public bool LoginForm,Busy,Playing,LowMemory;
     [JsonIgnore] public string Error="";
     string icon="";
     [JsonIgnore] public string Icon{
@@ -210,7 +224,7 @@ internal sealed class Page
         downloadDeadline=0;
         attachment=DownloadOnly=false;
         ResetDocument();
-        NavigationId=navigationId;
+        LoginForm=false;NavigationId=navigationId;
         HasSiteDocument=false;
         Busy=true;
         Error=Icon="";
@@ -239,7 +253,7 @@ internal sealed class Page
     public void Drop(){
         ResetDocument();
         Frames.Clear();attachment=DownloadOnly=false;navigationTargets.Clear();previousIcon="";
-        var v=View;View=null;v?.Dispose(); Busy=Playing=LowMemory=HasSiteDocument=false;NavigationId=0;Icon="";
+        var v=View;View=null;v?.Dispose(); LoginForm=Sleeping=Suspending=Busy=Playing=LowMemory=HasSiteDocument=false;NavigationId=0;Icon="";
     }
 }
 internal static class Addresses
