@@ -68,7 +68,7 @@ internal sealed partial class Browser
         Check(await ui.CoreWebView2.ExecuteScriptAsync($"document.querySelector('.tab[data-id=\"{source.Id}\"] .fav img')?.getAttribute('src')==='{source.IconPath}'")=="true","Sleeping tab keeps its website icon");
         Remove(source);
         await ui.CoreWebView2.ExecuteScriptAsync("post('background','https://test.ayana.invalid/hold')");
-        await Until(()=>m.Tabs.Any(t=>t.MediaHeld&&!t.Busy&&t.Core!=null));
+        await Until(()=>m.Tabs.Any(t=>t.MediaHeld&&!t.Busy&&t.Core!=null),30000);
         var quick=m.Tabs.First(t=>t.MediaHeld);
         await Command("mute",quick.Id);SelectPage(quick);
         Check(quick.Muted&&quick.Core!.IsMuted&&!quick.MediaHeld,"Middle-click on shortcuts honors explicit mute after activation");

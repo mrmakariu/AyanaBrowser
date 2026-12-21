@@ -131,6 +131,10 @@ internal static class Program
     }
 }
 internal record Link(string Title,string Url,string Date="");
+internal sealed record HistoryIcon(string Png)
+{
+    [JsonIgnore] public string Path{get;}="image/"+Guid.NewGuid().ToString("N");
+}
 internal sealed record ClosedLink(string Title,string Url,string? Icon=null)
 {
     [JsonIgnore] public string Path{get;}=Icon is {Length: <= 32768} && Icon.StartsWith("data:image/png;base64,iVBOR",StringComparison.Ordinal)
@@ -152,6 +156,7 @@ internal sealed class Model
     public List<Link> Marks{get;set;}=[];
     public List<string> Searches{get;set;}=[];
     public List<Link> History{get;set;}=[];
+    public Dictionary<string,HistoryIcon> HistoryIcons{get;set;}=new();
     public List<ClosedLink> Closed{get;set;}=[];
     public List<Link> Quick{get;set;}=[new("YouTube","https://www.youtube.com/"),new("Telegram","https://web.telegram.org/"),new("GitHub","https://github.com/"),new("Reddit","https://www.reddit.com/"),new("Twitch","https://www.twitch.tv/"),new("Wikipedia","https://www.wikipedia.org/")];
     public Dictionary<string,string> QuickArt{get;set;}=new();
@@ -224,10 +229,12 @@ internal sealed class Page
         return true;
     }
     [JsonIgnore] public CancellationTokenSource? Translation;
-    [JsonIgnore] public string TranslationInfo="",TranslationKey="";
+    [JsonIgnore] public string TranslationInfo="",TranslationKey="",TranslationProvider="";
+    [JsonIgnore] public bool TranslationShown,TranslationHidden,SwitchingTranslation;
     [JsonIgnore] public bool GoogleBlocked;
     void ResetDocument(){
-        Translation?.Cancel();Translation=null;TranslationKey=TranslationInfo="";GoogleBlocked=false;
+        Translation?.Cancel();Translation=null;TranslationKey=TranslationInfo=TranslationProvider="";
+        TranslationShown=TranslationHidden=SwitchingTranslation=false;GoogleBlocked=false;
     }
     public void StartNavigation(ulong navigationId,string request=""){
         if(navigationId!=NavigationId){

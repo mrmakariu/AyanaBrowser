@@ -169,6 +169,12 @@ body.full #top,body.full #toolbar,body.full #rail,body.full #vertical{display:no
 #notice .message{flex:0 1 auto;max-width:660px}
 #notice button{min-height:28px;height:auto;padding:5px 13px;font-size:12px}
 #notice .ico{width:28px;padding:4px}
+.translationSwitch{display:inline-flex;gap:3px;align-items:center;padding:3px;border-radius:11px;background:var(--field);border:1px solid var(--line)}
+#notice .translationSwitch button{min-width:94px;min-height:26px;padding:4px 13px;border-radius:8px;font-weight:700;color:var(--muted)}
+#notice .translationSwitch button:hover{background:var(--tint);color:var(--a)}
+#notice .translationSwitch [aria-pressed=true]{color:var(--bg);background:var(--a)}
+#notice .translationSwitch [aria-pressed=true]:hover{color:var(--bg);background:var(--a)}
+#notice .translationSwitch button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 .links.speed{grid-template-columns:repeat(auto-fill,minmax(min(158px,100%),1fr));gap:12px}
 .link.picture{padding:0;overflow:hidden;height:auto;aspect-ratio:1.75;align-self:center;border-radius:12px}
 .link.domain{background:linear-gradient(145deg,transparent 58%,#fff1 58% 76%,transparent 76%),linear-gradient(43deg,hsl(var(--h) 74% 32%),hsl(var(--h) 75% 47%));color:white}

@@ -262,7 +262,7 @@ internal sealed partial class Browser
                 if(!Confirm(T("Заменить вкладки и данные оболочки копией?","Replace tabs and application data with backup?"),T("Восстановить копию?","Restore backup?"),T("Восстановить","Restore")))return;
                 ReturnShorts();
                 foreach(var t in m.Tabs)t.Drop();
-                m.Marks=data.Marks;m.History=data.History;m.Closed=data.Closed;m.Note=data.Note;m.Todos=data.Todos;m.Quick=data.Quick;m.QuickArt=data.QuickArt;
+                m.Marks=data.Marks;m.History=data.History;m.HistoryIcons=data.HistoryIcons;m.Closed=data.Closed;m.Note=data.Note;m.Todos=data.Todos;m.Quick=data.Quick;m.QuickArt=data.QuickArt;
                 m.Spaces=data.Spaces;m.Prefs=data.Prefs;m.Space=data.Space;m.Tabs=data.Tabs;m.Active=data.Active;
                 m.Visits=data.Visits;m.Blocked=data.Blocked;
                 SelectPage(Active);break;

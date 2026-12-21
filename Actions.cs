@@ -12,7 +12,7 @@ internal sealed partial class Browser
         ["Ctrl+D"]="mark",["Ctrl+J"]="downloads",["Ctrl+H"]="history",["Ctrl+Shift+B"]="marks",
         ["Ctrl+K"]="palette",["Ctrl+Shift+A"]="tabs",["Ctrl+Shift+N"]="guest",["Ctrl+R"]="reload",
         ["F5"]="reload",["F11"]="full",["Alt+Left"]="back",["Alt+Right"]="forward",["Alt+Home"]="new",
-        ["Alt+A"]="aya",["Alt+B"]="toggleRail",["Alt+P"]="pip",
+        ["Alt+A"]="aya",["Alt+B"]="toggleRail",["Alt+P"]="pip",["Alt+T"]="translate",
         ["Ctrl+Tab"]="next",["Ctrl+Shift+Tab"]="prev",["Ctrl+Shift+S"]="fullShot",["Ctrl+P"]="print"
     };
     void KeysDown(object? sender,KeyEventArgs e){
@@ -223,10 +223,10 @@ internal sealed partial class Browser
                 break;
             case "delMark":m.MarkIcons.Remove(v);m.Marks.RemoveAll(x=>x.Url==v);break;
             case "delQuick":m.QuickArt.Remove(v);m.Quick.RemoveAll(x=>x.Url==v);break;
-            case "delHistory":m.History.RemoveAll(x=>x.Url==v);break;
+            case "delHistory":m.History.RemoveAll(x=>x.Url==v);RemoveUnusedIcon(v);break;
             case "clearHistory":
                 if(Confirm(T("Удалить журнал и список недавно закрытых вкладок?","Clear history and recently closed tabs?"),T("Очистить историю?","Clear history?"),T("Очистить","Clear"))){
-                    translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
+                    translations.Clear();m.History.Clear();m.HistoryIcons.Clear();m.Searches.Clear();m.Closed.Clear();await (await Profile()).ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);
                 }break;
             case "clear":
                 if(Confirm(T("Закрыть страницы, удалить историю, кэш, разрешения и данные сайтов, включая авторизации?","Close pages and delete history, cache, permissions and site data including logins?"),T("Очистить данные?","Clear browsing data?"),T("Очистить","Clear")))await Clear(false);break;
@@ -268,7 +268,8 @@ internal sealed partial class Browser
             case "storeInstall":await InstallStore(v);return;
             case "sponsor":await Sponsor();return;
             case "cancelSponsor":if(!storeAdding)sponsorRequest?.Cancel();return;
-            case "translate":await Translate();return;
+            case "translate":await Translate(v);return;
+            case "hideTranslation":a.TranslationHidden=true;State();return;
             case "proxySettings":Process.Start(new ProcessStartInfo("ms-settings:network-proxy"){UseShellExecute=true});return;
             case "googleHelp":New("https://support.google.com/websearch/answer/86640?hl="+T("ru","en"));return;
             case "altSearch":
@@ -313,7 +314,7 @@ internal sealed partial class Browser
         StopMusic();StopTelegram();CloseNotices();
         ReturnShorts();
         foreach(var t in m.Tabs)t.Drop();
-        translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
+        translations.Clear();m.History.Clear();m.HistoryIcons.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
         var p=await Profile();
         await p.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite|CoreWebView2BrowsingDataKinds.DiskCache|CoreWebView2BrowsingDataKinds.BrowsingHistory|CoreWebView2BrowsingDataKinds.DownloadHistory|CoreWebView2BrowsingDataKinds.Settings);
         if(!exiting)State(true);

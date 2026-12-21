@@ -5,6 +5,169 @@ namespace Ayana;
 
 internal sealed partial class Browser
 {
+    async Task TestHistoryIcons(){
+        var shell=ui.CoreWebView2;
+        var before=m.History;
+        var icons=m.HistoryIcons;
+        m.History=[new("Справочник по HTML","https://docs.example.org/guide","12:01"),
+            new("Полезные ссылки","https://docs.example.org/links","11:49"),
+            new("Reddit","https://www.reddit.com/","11:45"),
+            new("Новости","https://news.example.org/","11:10")];
+        m.HistoryIcons=new();
+        try{
+            using var png=new MemoryStream();
+            using(var bitmap=Icon!.ToBitmap())bitmap.Save(png,System.Drawing.Imaging.ImageFormat.Png);
+            var prior=new Page{Url=m.History[0].Url,Icon="data:image/png;base64,"+Convert.ToBase64String(png.ToArray())};
+            Check(RememberVisitIcon(prior)&&!RememberVisitIcon(prior)&&m.HistoryIcons.Count==1,"Deduplicate the history icon for a website");
+            prior.Drop();
+            State(true);await Task.Delay(200);
+            await shell.ExecuteScriptAsync("show('history')");
+            // The test suite also opens YouTube Shorts, so use a separate origin to
+            // exercise the built-in logo. Wait for actual image decoding after redraws.
+            const string historyState="""
+                (()=>{
+                    const rows=[...document.querySelectorAll('#body .markIcon')]
+                    const icons=rows.map(x=>x.querySelector('img')?.naturalWidth?'png':
+                        x.querySelector('svg')?'logo':x.querySelector('strong')?.textContent||'pending')
+                    const local=D.history[0]?.icon?.startsWith('image/')&&D.history[0].icon===D.history[1]?.icon&&!JSON.stringify(D.history).includes('iVBOR')
+                    return [!!local,...icons]
+                })()
+                """;
+            const string expected="""[true,"png","png","logo","N"]""";
+            string actual="";
+            for(int i=0;i<60;i++){
+                await Task.Delay(100);
+                actual=await shell.ExecuteScriptAsync(historyState);
+                if(actual==expected)break;
+            }
+            if(actual!=expected)Program.Report("History icons "+actual);
+            Check(actual==expected,"History renders saved PNGs, a brand and a domain initial without remote requests");
+            var snapshot=new Model{History=m.History,HistoryIcons=m.HistoryIcons};
+            var stored=Path.Combine(dir,"icons.ayana");snapshot.Save(stored);
+            Check(Model.Read(stored).HistoryIcons.Values.Single().Png==m.HistoryIcons.Values.Single().Png,
+                "Saved history icon survives profile reload");
+            using(var shot=File.Create(Path.Combine(AppContext.BaseDirectory,"history-icons.png")))
+                await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,shot);
+            await Command("delHistory",m.History[0].Url);
+            Check(m.HistoryIcons.Count==1,"Deleting one visit preserves other pages of the site");
+            await Command("delHistory",m.History[0].Url);
+            Check(m.HistoryIcons.Count==0,"Last deleted visit removes the stored icon");
+        }finally{
+            await shell.ExecuteScriptAsync("show()");m.History=before;m.HistoryIcons=icons;
+            sentHistory=null;State(true);
+        }
+    }
+
+    async Task TestLongTranslations(){
+        var previous=Active;
+        New(FixtureUrl+"article-translation");
+        var page=Active;
+        await Until(()=>page.Core!=null&&!page.Busy&&page.Title=="Ayana web test");
+        var web=page.Core!;var shell=ui.CoreWebView2;
+        try{
+            await web.ExecuteScriptAsync("""
+                const article=document.querySelector('article')
+                article.replaceChildren()
+                window.demoArticle=article
+                for(let i=0;i<2050;i++){
+                  const p=document.createElement('p')
+                  p.textContent='Item '+i+' '+('example '.repeat(8))
+                  article.append(p)
+                }
+                const large=document.createElement('div')
+                large.id='longText'
+                large.textContent='  '+('Long phrase 🚀 with words. '.repeat(4800))+'End of text.  '
+                article.append(large)
+                const hidden=document.createElement('textarea')
+                hidden.textContent='private text';article.append(hidden)
+                window.originalArticle=article.textContent
+                """);
+            int calls=0,maxSize=0,maxItems=0;bool privateText=false;
+            fixtureAnswer=prompt=>{
+                calls++;
+                var words=JsonSerializer.Deserialize<string[]>(prompt)!;
+                maxSize=Math.Max(maxSize,words.Sum(w=>w.Length));maxItems=Math.Max(maxItems,words.Length);
+                privateText|=words.Any(w=>w.Contains("private text"));
+                return JsonSerializer.Serialize(words.Select(w=>w.Replace("Item","Пункт").Replace("Long phrase","Длинная фраза").Replace("End of text.","Конец текста.")));
+            };
+            await Translate();await Task.Delay(350);
+            Check(calls>1&&maxSize<=24000&&maxItems<=400&&!privateText&&page.TranslationShown&&
+                await web.ExecuteScriptAsync("demoArticle.textContent===originalArticle.replaceAll('Item','Пункт').replaceAll('Long phrase','Длинная фраза').replaceAll('End of text.','Конец текста.')")=="true",
+                "Split 2,050 paragraphs and a 120k+ character node without loss, including spaces and emoji");
+            int translatedCalls=calls;translations.Clear();
+            Check(await shell.ExecuteScriptAsync("$('.translationSwitch [aria-pressed=true]').dataset.v==='translated'")=="true","Translation selector highlights the current view");
+            using(var shot=File.Create(Path.Combine(AppContext.BaseDirectory,"translation-switch.png")))
+                await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,shot);
+            await shell.ExecuteScriptAsync("$('.translationSwitch [data-v=original]').click()");
+            await Until(()=>!page.TranslationShown);
+            Check(await web.ExecuteScriptAsync("demoArticle.textContent===originalArticle")=="true","Single click restores the exact original for the entire article");
+            await Task.Delay(200);
+            await shell.ExecuteScriptAsync("$('.translationSwitch [data-v=translated]').click()");
+            await Until(()=>page.TranslationShown);
+            Check(calls==translatedCalls&&await web.ExecuteScriptAsync("demoArticle.textContent.includes('Пункт 2049')")=="true","Switching back requires neither model nor text cache");
+            await Task.Delay(180);
+            await shell.ExecuteScriptAsync("$('#notice [data-cmd=hideTranslation]').click()");
+            await Until(()=>page.TranslationHidden);
+            Check(page.TranslationShown&&page.TranslationKey!="","Hiding the switch preserves the translation");
+            await web.ExecuteScriptAsync("demoArticle.firstChild.textContent='Edited by site'");
+            var shortcut=new KeyEventArgs(Keys.Alt|Keys.T);
+            KeysDown(this,shortcut);await Until(()=>!page.TranslationShown);
+            Check(shortcut.Handled&&calls==translatedCalls&&await web.ExecuteScriptAsync("demoArticle.firstChild.textContent==='Edited by site'&&demoArticle.children[1].textContent.startsWith('Item 1 ')")=="true","Alt+T switches views without overwriting page edits");
+            await web.ExecuteScriptAsync("""
+                demoArticle.innerHTML='<p>One</p><p>Two</p><p>Three</p><p>Four</p>'
+                """);
+            bool rejected=false;
+            using(var limit=new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.BadRequest){
+                Content=new System.Net.Http.StringContent("""{"error":{"code":"context_length_exceeded"}}""")
+            }){
+                try{await CheckTranslationResponse(limit,CancellationToken.None);}
+                catch(TranslationCapacityException){rejected=true;}
+            }
+            Check(rejected,"Recognize provider context limits in a bad-request response");
+            int attempts=0;
+            fixtureAnswer=prompt=>{
+                attempts++;
+                var words=JsonSerializer.Deserialize<string[]>(prompt)!;
+                if(words.Length>2)throw new System.Net.Http.HttpRequestException("Request too large",null,System.Net.HttpStatusCode.RequestEntityTooLarge);
+                return JsonSerializer.Serialize(words.Select(w=>"OK "+w));
+            };
+            await Translate("refresh");
+            Check(attempts==3&&await web.ExecuteScriptAsync("demoArticle.textContent==='OK OneOK TwoOK ThreeOK Four'")=="true","Provider size refusal splits only the rejected request");
+            await Translate("original");
+            await web.ExecuteScriptAsync("demoArticle.textContent='abcdefghijklmn '.repeat(500)+'safe';window.single=demoArticle.textContent");
+            attempts=0;
+            fixtureAnswer=prompt=>{
+                attempts++;
+                var words=JsonSerializer.Deserialize<string[]>(prompt)!;
+                if(words[0].Length>2200)throw new TranslationCapacityException();
+                return JsonSerializer.Serialize(words.Select(w=>w.ToUpperInvariant()));
+            };
+            await Translate("refresh");
+            Check(attempts>2&&await web.ExecuteScriptAsync("demoArticle.textContent===single.toUpperCase()")=="true","Split an individual paragraph again if the model context is small");
+            await Translate("original");
+            await web.ExecuteScriptAsync("demoArticle.innerHTML='<p>'+('Cancel this. '.repeat(1600))+'</p><p>'+('Next block. '.repeat(1600))+'</p>';window.unchanged=demoArticle.textContent");
+            int stage=0;
+            fixtureAnswer=prompt=>{
+                stage++;
+                if(stage==2)page.Translation!.Cancel();
+                return JsonSerializer.Serialize(JsonSerializer.Deserialize<string[]>(prompt)!.Select(w=>"BAD "+w));
+            };
+            await Translate("refresh");
+            Check(stage==2&&page.TranslationKey==""&&await web.ExecuteScriptAsync("demoArticle.textContent===unchanged")=="true","Cancel on the second request leaves every original node intact");
+            translations.Clear();m.Prefs["translator"]="cloud";
+            int chunks=0;
+            testMachine=words=>{chunks++;return words.Select(w=>w.ToUpperInvariant()).ToArray();};
+            await Translate();
+            Check(chunks>1&&await web.ExecuteScriptAsync("demoArticle.textContent===unchanged.toUpperCase()")=="true","Machine translation also covers lengthy paragraphs");
+            await Translate("original");
+            Check(await web.ExecuteScriptAsync("demoArticle.textContent===unchanged")=="true","Machine translation restores exact whitespace");
+            Navigate(FixtureUrl+"new-document");await Until(()=>!page.Busy&&page.Url.EndsWith("new-document"));
+            Check(!page.TranslationShown&&page.TranslationKey==""&&page.Translation==null,"Navigation discards both versions of the old document");
+        }finally{
+            fixtureAnswer=null;testMachine=null;translations.Clear();m.Prefs.Remove("translator");
+            Remove(page);SelectPage(previous);
+        }
+    }
     async Task CheckShield(){
         var view=Active.Core!;var shell=ui.CoreWebView2;
         var start=Active.Blocked;
@@ -634,13 +797,13 @@ internal sealed partial class Browser
             uniqueWords=words.Length;
             return JsonSerializer.Serialize(words.Select(word=>"OK "+word));
         };
-        await Translate();
+        await Translate("refresh");
         Check(aiCalls==1&&uniqueWords==117&&await c.ExecuteScriptAsync("[...batch.children].every(p=>p.textContent.startsWith('OK Paragraph'))")=="true","One AI call translates all 129 nodes with duplicate and cached strings");
         await Translate();
         Check(await c.ExecuteScriptAsync("[...batch.children].every(p=>p.textContent.startsWith('Paragraph'))")=="true","Restore the entire AI translation in one operation");
         await c.ExecuteScriptAsync("batch.lastChild.textContent='Uncached word'");
         fixtureAnswer=_=>{aiCalls++;return "[]";};
-        await Translate();
+        await Translate("refresh");
         Check(aiCalls==2&&Active.TranslationKey==""&&await c.ExecuteScriptAsync("batch.firstChild.textContent.startsWith('Paragraph')&&batch.lastChild.textContent==='Uncached word'")=="true","Malformed AI output leaves the whole page unchanged without retrying");
         await c.ExecuteScriptAsync("batch.remove();delete window.batch");fixtureAnswer=null;
         int batches=0;m.Prefs["translator"]="cloud";
@@ -648,7 +811,7 @@ internal sealed partial class Browser
         await Translate();await Translate();await Translate();
         Check(batches==1&&await c.ExecuteScriptAsync("document.querySelector('article b').textContent==='MT Test'")=="true","Machine translation reuses cached text");
         await Translate();testMachine=null;m.Prefs.Remove("translator");
-        Check(Active.TranslationKey==""&&await c.ExecuteScriptAsync("document.querySelector('article b').textContent==='Test'")=="true","Restore original page text");
+        Check(!Active.TranslationShown&&await c.ExecuteScriptAsync("document.querySelector('article b').textContent==='Test'")=="true","Restore original page text");
         Check(await ui.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('#tools [data-cmd=translate]')")=="true","Translate button next to extensions");
         var pipe="ayana-check-"+Guid.NewGuid().ToString("N");
         _=DefaultBrowser.Listen(pipe);

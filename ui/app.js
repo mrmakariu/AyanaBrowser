@@ -55,20 +55,29 @@ const labels=()=>({
 })
 const pb=(p,cl='')=>b(labels()[p][0],'panel',labels()[p][1],p,cl+(p===panel?' sel':''))
 paths.languages='<path d="M2 5h12M8 2v3M4 9l7 7M12 5c-1 6-5 10-10 13M12 22l5-13 5 13M14 18h6"/>'
-const translateTitle=()=>S.translating?t('Остановить','Stop'):S.translated?t('Показать оригинал','Show original'):t('Перевести страницу','Translate page')
+const translateTitle=()=>S.translating?t('Остановить','Stop'):S.translated?t('Показать оригинал','Show original'):S.hasTranslation?t('Показать перевод','Show translation'):t('Перевести страницу','Translate page')
 const translateTarget=()=>select('translator',t('Способ перевода','Translation service'),[['ai',t('Модель Аяны','Ayana model')],['cloud',t('Машинный · Google Cloud','Machine · Google Cloud')]],'ai')+
- p(t('Аяна переводит страницу одним запросом и показывает результат целиком.','Ayana translates the page in one request and displays the full result.'))+
+ p(t('Длинные страницы Аяна переводит по частям. Нажмите Alt+T, чтобы переключаться между переводом и оригиналом.','Ayana splits long pages into parts. Press Alt+T to switch between the translation and the original.'))+
  pref('translateKey','Google Cloud Translation · API key','','password')+p(t('Машинный перевод отправляет текст в Google Cloud. Нужен ваш ключ, возможна плата за использование API.','Machine translation sends text to Google Cloud. Your own API key is required and usage may be billed.'))+select('target',t('Язык перевода','Translate to'),[['ru','Русский'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français'],['ja','日本語'],['zh','中文']],t('ru','en'))
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.3')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.4')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
+function translationSwitch(){
+ const version=(value,title,checked)=>`<button type="button" ${attrs('translate',value)} aria-pressed="${checked}" title="${title} · Alt+T">${title}</button>`
+ return ico('languages')+`<div class="translationSwitch" role="group" aria-label="${t('Версия страницы','Page version')}">
+  ${version('original',t('Оригинал','Original'),!S.translated)}
+  ${version('translated',t('Перевод','Translation'),S.translated)}
+ </div>`+b('rotate-cw','translate',t('Перевести страницу заново','Translate page again'),'refresh')+
+ b('x','hideTranslation',t('Скрыть панель · Alt+T для переключения','Hide bar · Alt+T to switch'))
+}
 function notice(){
  let value=''
  const msg=str=>`<span class="message">${esc(str)}</span>`
- if(S.translating||S.translated)value=ico('languages')+msg(S.translationInfo)+btn(translateTitle(),'translate','','soft')
+ if(S.translating)value=ico('languages')+msg(S.translationInfo)+btn(translateTitle(),'translate','stop','soft')
+ else if(S.hasTranslation&&!S.hideTranslation)value=translationSwitch()
  else if(S.googleBlocked)value=ico('triangle-alert')+msg(t('Google проверяет трафик. Пройдите проверку на странице. Если IP меняется, проверьте VPN или прокси.','Google is checking traffic. Complete the challenge below. If your IP changes, check your VPN or proxy.'))+btn(t('Прокси Windows','Windows proxy'),'proxySettings','','soft')+btn(t('Справка Google','Google Help'),'googleHelp','','soft')+btn(t('Искать в DuckDuckGo','Search DuckDuckGo'),'altSearch')
  else if(S.store&&!S.guest)value=ico('puzzle')+msg(storeNotice())+storeAction()+pb('extensions')
  else if(!A.url&&S.guest)value=ico('venetian-mask')+msg(t('Инкогнито · История и cookies удаляются при закрытии всех окон этого сеанса. Скачанные файлы останутся на ПК.','Incognito · History and cookies are discarded when all session windows close. Downloads stay on your PC.'))
@@ -346,7 +355,7 @@ function chromeUI(){
  update('#nav',(on('right')?'':railButton())+b('arrow-left','back',t('Назад','Back'),'','',!S.back)+b('arrow-right','forward',t('Вперёд','Forward'),'','',!S.forward)+b(A.busy?'x':'rotate-cw',A.busy?'stop':'reload',t('Обновить / Остановить','Reload / Stop'),'','',!A.url)+(on('homeBtn',true)?b('house','home',t('На главную','Home'),'','optional'):''))
  update('#secure',b(!A.url?'search':!A.error&&A.url.startsWith('https://')?'lock-keyhole':'triangle-alert','panel',t('Данные сайтов','Site data'),'permissions'))
  update('#addressTools',(S.split&&!on('splitBar',true)?b('panel-top','splitBar',t('Показать строку адресов','Show address strip')):'')+(A.url&&on('shotBtn',true)?b('camera','fullShot',t('Снимок всей страницы','Full page screenshot')+' · Ctrl+Shift+S'):'')+(A.url?b('picture-in-picture-2','pip',miniTitle()+' · Alt+P','',S.mini===A.id?'sel':''):'')+(S.split?b('arrow-left-right','swap',t('Обменять','Swap'))+b('columns-2','unsplit',t('Одна вкладка','Single view'),'','pink'):'')+(S.loginAvailable?btn(t('Заполнить вход','Fill login'),'vault','current','soft signIn'):S.hasVault&&A.url?b('key-round','vault',t('Мои аккаунты','My accounts'),'current'):'')+(A.zoom!==1?btn(Math.round(A.zoom*100)+'%','zoom','0','ico'):'')+b('bookmark','mark',t('В закладки','Bookmark')+' · Ctrl+D','',S.marked?'sel':'',!A.url))
- update('#tools',shieldButton()+b('languages','translate',translateTitle(),'',S.translating||S.translated?'sel':'',!A.url)+extButtons()+['extensions','downloads'].filter(x=>on(x+'Btn',true)).map(x=>pb(x,x==='extensions'?'':'optional')).join('')+`<button class="profile" data-panel="profiles" title="${esc(S.name)}">${S.guest?ico('venetian-mask'):esc(S.name.slice(0,1).toUpperCase())}</button>`+pb('menu')+(on('right')?railButton():''))
+ update('#tools',shieldButton()+b('languages','translate',translateTitle()+' · Alt+T','',S.translating||S.translated?'sel':'',!A.url)+extButtons()+['extensions','downloads'].filter(x=>on(x+'Btn',true)).map(x=>pb(x,x==='extensions'?'':'optional')).join('')+`<button class="profile" data-panel="profiles" title="${esc(S.name)}">${S.guest?ico('venetian-mask'):esc(S.name.slice(0,1).toUpperCase())}</button>`+pb('menu')+(on('right')?railButton():''))
  if(searchBox&&lastActive!==A.id)hideSuggestions()
  const addr=$('#url')
  addr.placeholder=t('Поиск или адрес сайта','Search or enter an address')
@@ -676,7 +685,21 @@ function toast(text,mood=0){
 
 function bookmarkIcon(x){
  const img=x.icon||D.quickArt?.[x.url]||S.tabs.find(tab=>tab.url===x.url)?.icon
- return `<span class="markIcon">${img?`<img src="${esc(img)}" alt="">`:logo({...x,title:title(x)})}</span>`
+ return `<span class="markIcon">${img?`<img loading="lazy" src="${esc(img)}" alt="">`:logo({...x,title:x.site||title(x)})}</span>`
+}
+function historyRows(){
+ const icons=new Map()
+ const origin=url=>{try{return new URL(url).origin}catch{return ''}}
+ for(const item of [...S.tabs,...D.closed])if(item.icon)icons.set(origin(item.url),item.icon)
+ for(const [url,path] of Object.entries(D.quickArt||{}))if(!icons.has(origin(url)))icons.set(origin(url),path)
+ return list(D.history.map(x=>{
+  if(x.icon)return x
+  const icon=icons.get(origin(x.url))
+  if(icon)return {...x,icon}
+  let site=''
+  try{site=new URL(x.url).hostname.replace(/^www\./,'')}catch{}
+  return {...x,site}
+ }),'delHistory',true)
 }
 function list(items,del='',withIcons=false){
  return items.map(x=>`<div class="line" data-filter="${esc(x.title+' '+x.url)}"><button class="row" ${attrs('open',x.url)} title="${esc(x.url)}">${del==='delMark'||withIcons?bookmarkIcon(x):ico('globe')}<span class="grow"><span class="cut">${esc(title(x))}</span><small class="cut">${esc(x.date?x.date+' · ':'')}${esc(x.url)}</small></span></button>${del?b('x',del,t('Удалить','Delete'),x.url):''}</div>`).join('')||empty()
@@ -711,7 +734,7 @@ function panelHTML(){
  case 'spaces':return S.spaces.map(s=>`<div class="line">${row(s===S.space?'check':'layers',s,'space',s,S.tabs.filter(o=>o.space===s).length)}${S.spaces.length>1?b('trash','removeSpace',del,s):''}</div>`).join('')+h(t('Новое пространство','New workspace'))+field('spaceName',t('Название','Name'))+btn(add,'addSpace')
  case 'telegramSide':return p(t('Открываю Telegram Web…','Opening Telegram Web…'))
  case 'marks':return (web?row('languages',translateTitle(),'translate'):'')+filter()+pr('sources')+list(D.marks,'delMark')
- case 'history':return filter()+row('trash',t('Очистить историю','Clear history'),'clearHistory')+p(t('Последние 500 посещений','Last 500 visits'))+list(D.history,'delHistory')
+ case 'history':return filter()+row('trash',t('Очистить историю','Clear history'),'clearHistory')+p(t('Последние 500 посещений','Last 500 visits'))+historyRows()
  case 'closed':return row('rotate-ccw',t('Вернуть последнюю','Reopen last'),'undo','','Ctrl+Shift+T')+list(D.closed,'',true)
  case 'notes':return notebook()+h(t('Мои задачи','My tasks'))+tasks()
  case 'quickEdit':{
@@ -733,7 +756,7 @@ function panelHTML(){
  h(t('Виджеты','Widgets'))+[['clock','Часы','Clock'],['date','Дата и календарь','Date and calendar'],['search','Строка поиска','Search bar'],['quick','Быстрый доступ','Quick links'],['notes','Заметки','Notes'],['todos','Задачи','To-do list'],['stats','Статистика','Stats'],['closed','Недавно закрытые','Recently closed']].map(([key,ru,en])=>toggle(key,t(ru,en),key!=='closed')).join('')+h(t('Панель инструментов','Toolbar'))+toggle('homeBtn',t('Домой','Home'),true)+toggle('shieldBtn',t('Защита','Shield'),true)+toggle('extensionsBtn',t('Расширения','Extensions'),true)+toggle('downloadsBtn',t('Загрузки','Downloads'),true)
  case 'privacy':return shieldBox()+toggle('noHistory',t('Не вести журнал Ayana','Disable Ayana history'))+toggle('clear',t('Очищать вкладки и сайты при выходе','Clear tabs and site data on exit'))+pr('permissions')+pr('password')+row('trash',t('Очистить данные сайтов и вкладки','Clear site data and tabs'),'clear')
  case 'permissions':return items.map((o,i)=>`<div class="card">${esc(o.origin)}<p>${esc(o.type+' · '+o.state)}</p>${btn(t('Сбросить','Reset'),'resetPerm',i,'soft')}</div>`).join('')||empty()
- case 'keys':return toggle('gestures',t('Жесты средней кнопкой мыши','Middle-button mouse gestures'))+(on('gestures')?gestureFields():'')+h(t('Клавиатура','Keyboard'))+p(t('Нажмите сочетание с Ctrl или Alt в поле. Новая команда имеет приоритет.','Press a Ctrl or Alt shortcut in the box. A custom command takes priority.'))+field('keys','Ctrl+…')+`<select class="field" id="binding">${['new','close','marks','history','settings','downloads','tasks','palette','aya','toggleRail','pip','none'].map(k=>`<option value="${k}">${labels()[k]?.[1]||({new:t('Новая вкладка','New tab'),close:t('Закрыть','Close'),toggleRail:t('Боковая панель','Sidebar'),pip:t('Мини-плеер','Video pop-out'),none:t('Отключить','Disable')})[k]}</option>`).join('')}</select>`+btn(add,'bind')+Object.keys(D.prefs).filter(k=>k.startsWith('key.')&&g(k)).map(k=>row('x',k.slice(4)+' · '+g(k),'unbind',k)).join('')
+ case 'keys':return toggle('gestures',t('Жесты средней кнопкой мыши','Middle-button mouse gestures'))+(on('gestures')?gestureFields():'')+h(t('Клавиатура','Keyboard'))+p(t('Нажмите сочетание с Ctrl или Alt в поле. Новая команда имеет приоритет.','Press a Ctrl or Alt shortcut in the box. A custom command takes priority.'))+field('keys','Ctrl+…')+`<select class="field" id="binding">${['new','close','marks','history','settings','downloads','tasks','palette','aya','toggleRail','pip','translate','none'].map(k=>`<option value="${k}">${labels()[k]?.[1]||({new:t('Новая вкладка','New tab'),close:t('Закрыть','Close'),toggleRail:t('Боковая панель','Sidebar'),pip:t('Мини-плеер','Video pop-out'),translate:t('Перевод и оригинал','Translate and toggle'),none:t('Отключить','Disable')})[k]}</option>`).join('')}</select>`+btn(add,'bind')+Object.keys(D.prefs).filter(k=>k.startsWith('key.')&&g(k)).map(k=>row('x',k.slice(4)+' · '+g(k),'unbind',k)).join('')
  case 'password':return importFiles()+(S.guest?'':toggle('passwords',t('Предлагать сохранение паролей','Offer password saving'),true)+toggle('autofill',t('Подсказывать логин и пароль, заполнять формы','Suggest sign-in and autofill forms'),true))+p(t('За сохранение и подстановку отвечает движок. Отключение сохранения не удаляет старые записи.','Saving and autofill are managed by the engine. Turning saving off keeps existing entries.'))+(S.guest?'':row('trash',t('Удалить пароли и автозаполнение','Clear passwords and autofill'),'clearPasswords'))+h(t('Генератор паролей','Password generator'))+field('generated','',generate())+btn(t('Обновить','Generate'),'generate')+' '+btn(t('Копировать','Copy'),'copyPass','','soft')
  case 'calendar':return calendar()
  case 'reader':return `<h2>${esc(items.title)}</h2><article class="read">${esc(items.text)}</article>`
@@ -821,7 +844,7 @@ function run(cmd,v=''){
  case 'toggleRail':if(panel==='menu')show();post('toggleRail');return
  case 'pip':case 'returnVideo':show();post(cmd,v);return
  case 'noDefault':post('pref','1','noDefault');return
- case 'translate':show();post('translate');return
+ case 'translate':if(panel)show();post('translate',v);return
  case 'panel':if(v===panel)dismissPanel();else show(v);return
  case 'talk':quote=(quote+1)%5;face=(face+1)%5;talk();chromeUI();if(quote===2)show('aya');return
  case 'month':now=new Date(now.getFullYear(),now.getMonth()+Number(v),1);drawPanel();return

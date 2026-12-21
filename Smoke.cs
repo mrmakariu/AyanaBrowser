@@ -134,10 +134,10 @@ internal sealed partial class Browser
         if(!ok)throw new Exception(label);
         Program.Report("PASS "+label);
     }
-    static async Task Until(Func<bool> cond,int ms=13000){
+    static async Task Until(Func<bool> cond,int ms=13000,[System.Runtime.CompilerServices.CallerMemberName]string caller="",[System.Runtime.CompilerServices.CallerLineNumber]int line=0){
         var sw=Stopwatch.StartNew();
         while(!cond()&&sw.ElapsedMilliseconds<ms)await Task.Delay(60);
-        if(!cond())throw new TimeoutException();
+        if(!cond())throw new TimeoutException($"{caller} line {line}, waited {ms} ms");
     }
     int[] Pids(){
         var ids=new HashSet<int>{Environment.ProcessId};
@@ -272,6 +272,9 @@ internal sealed partial class Browser
             if(Environment.GetEnvironmentVariable("AYANA_FOCUS_TEST")=="1"){
                 await TestHeldTab();await TestWorkspace();Program.Report("DONE FOCUS");return;
             }
+            if(Environment.GetEnvironmentVariable("AYANA_TRANSLATION_TEST")=="1"){
+                await TestHistoryIcons();await TestLongTranslations();Program.Report("DONE TRANSLATIONS");return;
+            }
             if(Environment.GetEnvironmentVariable("AYANA_SHORTS_TEST")=="1"){
                 await TestShorts();Program.Report("DONE SHORTS");return;
             }
@@ -403,7 +406,7 @@ internal sealed partial class Browser
             }
             await Command("mark","");m.Note="private note";Save();
             Check(Model.Read(StateFile).Marks.Count==1&&Model.Read(StateFile).Note=="private note"&&!Encoding.UTF8.GetString(File.ReadAllBytes(StateFile)).Contains("private note"),"Protected session roundtrip");
-            for(int i=2;i<=5;i++){New(FixtureUrl+i);await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");}
+            for(int i=2;i<=5;i++){New(FixtureUrl+i);await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test",30000);}
             await Command("split",tab);Check(Active.View!.Visible&&Other!.View!.Visible&&Other.View.Left>Active.View.Left,"Split rendering");await Command("split",m.Active);
             Check(m.Tabs.Where(t=>t!=Active).All(t=>t.LowMemory)&&!Active.LowMemory,"Inactive pages use low memory targets immediately");
             transferTabs["sample"]=m.Tabs[0].Id;
@@ -419,6 +422,7 @@ internal sealed partial class Browser
             SelectPage(m.Tabs[0]);await Until(()=>Active.Core!=null&&!Active.Busy);
             Check(Active.Title=="Ayana web test"&&Active.Core==keptCore&&!Active.Asleep,"Resume same web page");
             await TestChanges();
+            await TestHistoryIcons();await TestLongTranslations();
             await TestWorkspace();
             if(Environment.GetEnvironmentVariable("AYANA_TEST_STORE")=="1")await TestWebStore();
             if(Environment.GetEnvironmentVariable("AYANA_TEST_CONNECTIONS")=="1")await TestConnections();

@@ -246,12 +246,12 @@ internal sealed partial class Browser:Form
         var a=Active;
         var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?T(" · Инкогнито"," · Incognito"):" · "+name);
         if(Text!=caption)Text=caption;
-        Send(new{kind="state",name,guest,mini=miniPage?.Id,shorts=shortsPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationKey!="",offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
+        Send(new{kind="state",name,guest,mini=miniPage?.Id,shorts=shortsPage?.Id,loginAvailable=HasLogin(a),hasVault=!guest&&File.Exists(VaultPath),chosen,updateStatus,newer,checking,updatePercent,version=Versions.Current.ToString(),sponsorStatus,installing=sponsorRequest!=null,store=StorePackage.PageId(a.Url),storeTarget,storeStatus,storeAdding,a.GoogleBlocked,a.TranslationInfo,translating=a.Translation!=null,translated=a.TranslationShown,hasTranslation=a.TranslationKey!="",hideTranslation=a.TranslationHidden,offerDefault=!Program.Test&&!guest&&!chosen&&!snooze&&!m.On("noDefault"),profile=id,m.Active,m.Space,m.Spaces,split,splitRatio,full,max=WindowState==FormWindowState.Maximized,
             back=a.Core?.CanGoBack??false,forward=a.Core?.CanGoForward??false,m.Blocked,m.Visits,
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,closed=m.Closed.Select(x=>new{x.Title,x.Url,icon=x.Path}),history=ChangedLinks(m.History,ref sentHistory,500)}:null});
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,closed=m.Closed.Select(x=>new{x.Title,x.Url,icon=x.Path}),history=HistoryRows()}:null});
     }
     void Full(){
         if(!full){
@@ -442,13 +442,16 @@ internal sealed partial class Browser:Form
             c.HistoryChanged+=(_,_)=>{if(t.View==v)State();};
             c.FaviconChanged+=async(_,_)=>{
                 try{
+                    var navigation=t.NavigationId;var source=c.Source;
                     using var icon=await c.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                     if(t.View!=v||icon==null||icon.Length>65536)return;
                     using var ms=new MemoryStream((int)icon.Length);await icon.CopyToAsync(ms);
-                    if(t.View!=v||ms.Length==0)return;
+                    if(t.View!=v||ms.Length==0||navigation!=t.NavigationId||source!=c.Source)return;
                     var encoded=Convert.ToBase64String(ms.GetBuffer(),0,(int)ms.Length);
                     t.Icon="data:image/png;base64,"+encoded;
-                    if(m.Marks.Any(x=>x.Url==t.Url)){m.MarkIcons[t.Url]=encoded;Dirty();State(true);}else State();
+                    bool refresh=!t.Busy&&RememberVisitIcon(t);
+                    if(m.Marks.Any(x=>x.Url==t.Url)){m.MarkIcons[t.Url]=encoded;Dirty();refresh=true;}
+                    State(refresh);
                 }catch{}
             };
             c.NavigationCompleted+=async(_,e)=>{
@@ -465,7 +468,11 @@ internal sealed partial class Browser:Form
                     if(!guest&&!m.On("noHistory")){
                         if(m.History.FirstOrDefault()?.Url==t.Url)m.History.RemoveAt(0);
                         m.History.Insert(0,new(t.Title,t.Url,DateTime.Now.ToString("yyyy-MM-dd HH:mm")));
-                        if(m.History.Count>5000)m.History.RemoveRange(5000,m.History.Count-5000);
+                        while(m.History.Count>5000){
+                            string dropped=m.History[^1].Url;
+                            m.History.RemoveAt(m.History.Count-1);RemoveUnusedIcon(dropped);
+                        }
+                        RememberVisitIcon(t,true);
                     }
                 }
                 State();Dirty();LayoutViews();
