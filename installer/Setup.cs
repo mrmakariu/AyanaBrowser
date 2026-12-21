@@ -23,7 +23,7 @@ internal class Setup:Form
         StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
         BackColor=Color.FromArgb(29,26,34);ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10);
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        var heading=new Label{Left=20,Top=15,Width=480,Height=39,Text=Product+"  0.10.4",Font=new Font("Segoe UI",18,FontStyle.Bold),ForeColor=Color.FromArgb(255,146,185)};
+        var heading=new Label{Left=20,Top=15,Width=480,Height=39,Text=Product+"  0.10.5",Font=new Font("Segoe UI",18,FontStyle.Bold),ForeColor=Color.FromArgb(255,146,185)};
         state.SetBounds(23,65,480,37);state.Text="Выберите пустую папку. Для работы нужен WebView2 Runtime.";
         path.SetBounds(24,111,420,32);
         path.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Product);

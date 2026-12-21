@@ -62,7 +62,7 @@ const translateTarget=()=>select('translator',t('Способ перевода',
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.4')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.5')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function translationSwitch(){
@@ -369,8 +369,14 @@ const seasons=['winter','spring','summer','autumn']
 // Calendar days use the local clock, including the two dates across New Year.
 const holidays=[
  {key:'newyear',days:[1231,101],season:'winter',name:['Новый год','New Year'],date:['31 дек — 1 янв','Dec 31 – Jan 1'],greeting:['С Новым годом!','Happy New Year!']},
+ {key:'christmas',days:[107,1225],seasonFX:false,season:'winter',name:['Рождество','Christmas'],date:['7 янв и 25 дек','Jan 7 and Dec 25'],greeting:['С Рождеством!','Merry Christmas!']},
  {key:'valentine',days:[214],season:'spring',name:['День влюблённых','Valentine’s Day'],date:['14 февраля','February 14'],greeting:['С Днём влюблённых!','Happy Valentine’s Day!']},
  {key:'march',days:[308],season:'spring',name:['8 Марта','Women’s Day'],date:['8 марта','March 8'],greeting:['С 8 Марта!','Happy Women’s Day!']},
+ {key:'cosmos',days:[412],seasonFX:false,season:'spring',name:['День космонавтики','Cosmonautics Day'],date:['12 апреля','April 12'],greeting:['С Днём космонавтики!','Happy Cosmonautics Day!']},
+ {key:'mayday',days:[501],season:'spring',name:['Первомай','May Day'],date:['1 мая','May 1'],greeting:['С Первомаем!','Happy May Day!']},
+ {key:'carnival',days:[601],season:'summer',name:['День защиты детей','Children’s Day'],date:['1 июня','June 1'],greeting:['С Днём защиты детей!','Happy Children’s Day!']},
+ {key:'kupala',days:[707],season:'summer',name:['Иван Купала','Kupala Night'],date:['7 июля','July 7'],greeting:['С праздником Ивана Купалы!','Happy Kupala Night!']},
+ {key:'knowledge',days:[901],season:'autumn',name:['День знаний','Knowledge Day'],date:['1 сентября','September 1'],greeting:['С Днём знаний!','Happy Knowledge Day!']},
  {key:'halloween',days:[1031],season:'autumn',name:['Хэллоуин','Halloween'],date:['31 октября','October 31'],greeting:['С Хэллоуином!','Happy Halloween!']}
 ]
 function holidayFor(date){
@@ -398,7 +404,7 @@ function decorate(date,src){
  if(document.body.dataset.season!==season)document.body.dataset.season=season
  document.querySelectorAll('.seasonFX').forEach(el=>{
   const small=!!el.closest('#menuScene')
-  const active=season&&motionOK()&&!rain
+  const active=season&&motionOK()&&!rain&&holiday?.seasonFX!==false
   const scene=active?src:''
   if(el.dataset.scene===scene)return
   el.dataset.scene=scene
