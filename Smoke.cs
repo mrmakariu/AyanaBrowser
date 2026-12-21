@@ -83,7 +83,7 @@ internal sealed partial class Browser
     }
     int[] Pids(){
         var ids=new HashSet<int>{Environment.ProcessId};
-        foreach(var env in new[]{uiEnv,engine})if(env?.IsCompletedSuccessfully==true)foreach(var p in env.Result.GetProcessInfos())ids.Add(p.ProcessId);
+        if(engine?.IsCompletedSuccessfully==true)foreach(var p in engine.Result.GetProcessInfos())ids.Add(p.ProcessId);
         return ids.ToArray();
     }
     async Task Sample(string label){
@@ -201,6 +201,9 @@ internal sealed partial class Browser
             Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
             await Task.Delay(950);
             var core=ui.CoreWebView2;
+            if(Environment.GetEnvironmentVariable("AYANA_MEMORY_TEST")=="1"){
+                await MeasureSession();Program.Report("DONE MEMORY");return;
+            }
             if(Environment.GetEnvironmentVariable("AYANA_FOCUS_TEST")=="1"){
                 await TestHeldTab();await TestWorkspace();Program.Report("DONE FOCUS");return;
             }
@@ -236,7 +239,7 @@ internal sealed partial class Browser
             await Until(()=>!m.On("vertical"));
             await Task.Delay(200);
             await Sample("home");
-            await TestSeries();await TestHeldTab();await CheckFailures();
+            await TestSeries();await TestHeldTab();await TestSessionUpdates();await CheckFailures();
             Check(Addresses.Resolve("example.org","")=="https://example.org/"&&Addresses.Resolve("два слова","").Contains("%20")&&!Addresses.Http("javascript:alert(1)")&&!Addresses.Http("file:///C:/"),"URL routing");
             Check(Block("ads.doubleclick.net")&&!Block("notdoubleclick.net"),"filter boundaries");
             var list=Transfer.Html("<a href='https://example.org/'>A &amp; B</a><a href='javascript:alert(1)'>X</a>");
@@ -297,6 +300,12 @@ internal sealed partial class Browser
                 Check(capture.Length>100,"Page screenshot");
             }
             Check((await Active.Core.CookieManager.GetCookiesAsync(FixtureUrl)).Any(x=>x.Name=="ayana"),"Profile cookie");
+            Check(core.BrowserProcessId==Active.Core.BrowserProcessId&&core.Profile.ProfileName!=Active.Core.Profile.ProfileName&&
+                core.Profile.IsInPrivateModeEnabled&&!Active.Core.Profile.IsInPrivateModeEnabled,
+                "UI shares runtime with pages in an isolated private profile");
+            Check((await core.CookieManager.GetCookiesAsync(FixtureUrl)).Count==0&&
+                (await core.Profile.GetBrowserExtensionsAsync()).All(o=>o.Id!=ext.Id),
+                "Site cookies and extensions are absent from the UI profile");
             var otherEnv=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Root,"Other","Web"),new CoreWebView2EnvironmentOptions{AreBrowserExtensionsEnabled=true});
             var opts=otherEnv.CreateCoreWebView2ControllerOptions();
             using(var second=new Microsoft.Web.WebView2.WinForms.WebView2{Visible=false}){
@@ -304,6 +313,7 @@ internal sealed partial class Browser
                 var cookies=await second.CoreWebView2.CookieManager.GetCookiesAsync(FixtureUrl);
                 var others=await second.CoreWebView2.Profile.GetBrowserExtensionsAsync();
                 Program.Report("Second profile cookies="+cookies.Count+" extensions="+string.Join(",",others.Select(x=>x.Name)));
+                Check(Active.Core.Profile.ProfileName==second.CoreWebView2.Profile.ProfileName,"Existing web profile keeps the WebView2 default name");
                 Check(cookies.Count==0&&others.All(o=>o.Id!=ext.Id),"Second Ayana profile has no cookies or extensions from first");
             }
             string eid=ext.Id;
@@ -325,6 +335,8 @@ internal sealed partial class Browser
             Check(!CanSleep(m.Tabs[0]),"An active download protects the source page from automatic unload");
             transferTabs.Remove("sample");
             Check(await core.ExecuteScriptAsync("!sceneTimer")=="true","No home clock timer while browsing a website");
+            Check(await core.ExecuteScriptAsync("gifPlayback.position()===undefined&&!document.querySelector('canvas.film')")=="true",
+                "Hidden home and menu release GIF decoder and rendering surfaces");
             await Sample("five local pages");
             m.Tabs[0].Pin=true;Hibernate(true);await Until(()=>m.Tabs.Count(x=>x.Asleep)==3);Check(m.Tabs.Count(x=>x.Asleep)==3,"Pinned tab kept");
             var keptCore=m.Tabs[0].Core;m.Tabs[0].Pin=false;Hibernate(true);await Until(()=>m.Tabs.Count(x=>x.Asleep)==4);Check(m.Tabs.Count(x=>x.Asleep)==4,"Suspend background pages");

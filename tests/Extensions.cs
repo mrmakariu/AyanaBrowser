@@ -3,6 +3,8 @@ using System.Text;
 namespace Ayana;
 internal sealed partial class Browser
 {
+    // The standalone extension run has no Spotify artwork fixtures.
+    static void CoverRoutes(CoreWebView2 core){}
     const string PageUrl="https://test.ayana.invalid/article";
     const string ScriptUrl="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js";
     static void TestRoutes(CoreWebView2 core){

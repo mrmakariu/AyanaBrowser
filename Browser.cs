@@ -14,7 +14,8 @@ internal sealed partial class Browser:Form
     readonly bool guest;
     string StateFile=>Path.Combine(dir,"state.bin");
     readonly WebView2 ui=new(){Dock=DockStyle.Fill};
-    static Task<CoreWebView2Environment>? uiEnv;
+    // Detached windows share the runtime of their own profile only.
+    const string ShellProfile="AyanaShell";
     Task<CoreWebView2Environment>? engine;
     readonly Model m;
     readonly Timer write=new(){Interval=900},idle=new(){Interval=30000},gestures=new(){Interval=55};
@@ -115,9 +116,17 @@ internal sealed partial class Browser:Form
     }
     [DllImport("user32.dll")]static extern bool IsZoomed(IntPtr hwnd);
     async Task Init(){
-        uiEnv??=CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Root,"Shell"));
-        await ui.EnsureCoreWebView2Async(await uiEnv);
+        // A named private profile separates browser chrome from the existing
+        // default profile of web pages, while reusing browser/GPU/network processes.
+        var env=await Engine();
+        var shell=env.CreateCoreWebView2ControllerOptions();
+        shell.ProfileName=ShellProfile;
+        shell.IsInPrivateModeEnabled=true;
+        await ui.EnsureCoreWebView2Async(env,shell);
         var c=ui.CoreWebView2;
+        if(!c.Profile.IsInPrivateModeEnabled||!string.Equals(c.Profile.ProfileName,ShellProfile,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("WebView2 shell profile isolation failed.");
+        c.Settings.IsGeneralAutofillEnabled=false;c.Settings.IsPasswordAutosaveEnabled=false;
         c.Settings.AreDefaultContextMenusEnabled=false;c.Settings.AreDevToolsEnabled=false;
         c.Settings.AreBrowserAcceleratorKeysEnabled=false;c.Settings.IsZoomControlEnabled=false;
         c.Settings.IsNonClientRegionSupportEnabled=true;c.Settings.AreHostObjectsAllowed=false;
@@ -217,6 +226,20 @@ internal sealed partial class Browser:Form
             PublishState(false);
         });
     }
+    // Immutable Link records allow a cheap identity comparison. Only retain references,
+    // never a second JSON copy of the user's history and bookmarks.
+    Link[]? sentHistory,sentMarks;
+    static Link[]? ChangedLinks(List<Link> current,ref Link[]? previous,int count){
+        count=Math.Min(current.Count,count);
+        if(previous?.Length==count){
+            int i=0;
+            while(i<count&&ReferenceEquals(current[i],previous[i]))i++;
+            if(i==count)return null;
+        }
+        var next=new Link[count];
+        current.CopyTo(0,next,0,count);
+        return previous=next;
+    }
     void PublishState(bool data){
         var a=Active;
         var caption=(a.Title.Length>0?a.Title+" — ":"")+"AyanaBrowser"+(guest?T(" · Инкогнито"," · Incognito"):" · "+name);
@@ -226,7 +249,7 @@ internal sealed partial class Browser:Form
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,m.Marks,m.Searches,m.Closed,history=m.History.Take(500)}:null});
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,m.Closed,history=ChangedLinks(m.History,ref sentHistory,500)}:null});
     }
     void Full(){
         if(!full){
@@ -301,8 +324,10 @@ internal sealed partial class Browser:Form
             SetMemory(t,t!=a&&t!=b&&CanSleep(t));
         }
     }
-    Task<CoreWebView2Environment> Engine()=>engine??=CoreWebView2Environment.CreateAsync(null,Path.Combine(dir,"Web"),
-        new CoreWebView2EnvironmentOptions{AreBrowserExtensionsEnabled=!guest,Language=En?"en-US":"ru-RU"});
+    Task<CoreWebView2Environment> Engine()=>engine??=family==this
+        ?CoreWebView2Environment.CreateAsync(null,Path.Combine(dir,"Web"),
+            new CoreWebView2EnvironmentOptions{AreBrowserExtensionsEnabled=!guest,Language=En?"en-US":"ru-RU"})
+        :family.Engine();
     async Task<WebView2> CreateView(){
         var env=await Engine();
         if(!IsLive)throw new OperationCanceledException();
@@ -312,13 +337,22 @@ internal sealed partial class Browser:Form
             var options=env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled=guest;
             await v.EnsureCoreWebView2Async(env,options);
+            if(string.Equals(v.CoreWebView2.Profile.ProfileName,ShellProfile,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("WebView2 site profile isolation failed.");
             return v;
         }catch{v.Dispose();throw;}
+    }
+    async Task WarmSite(){
+        try{await Profile();}
+        catch(Exception e) when(e is COMException or InvalidOperationException or OperationCanceledException){
+            // A real navigation retries creation if startup was interrupted.
+        }
     }
     WebView2? service;
     Task<WebView2>? creatingService;
     async Task<CoreWebView2Profile> Profile(){
         var active=m.Tabs.FirstOrDefault(x=>x.Core!=null)?.Core;
+        active??=telegramPage?.Core??musicPage?.Core;
         if(active!=null)return active.Profile;
         if(service!=null)return service.CoreWebView2.Profile;
         var pendingService=creatingService??=CreateView();
@@ -333,6 +367,9 @@ internal sealed partial class Browser:Form
         if(t.Url==""||t.View!=null||!pending.Add(t))return;
         t.Busy=true;t.Error="";State();
         try{
+            // A navigation can arrive before the optional warm-up has finished.
+            // Reuse its controller instead of allocating a second hidden renderer.
+            if(service==null&&creatingService!=null)await Profile();
             var v=service;
             service=null;
             v??=await CreateView();
@@ -398,8 +435,9 @@ internal sealed partial class Browser:Form
                 try{
                     using var icon=await c.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                     if(t.View!=v||icon==null||icon.Length>65536)return;
-                    using var ms=new MemoryStream();await icon.CopyToAsync(ms);
-                    var encoded=Convert.ToBase64String(ms.ToArray());
+                    using var ms=new MemoryStream((int)icon.Length);await icon.CopyToAsync(ms);
+                    if(t.View!=v||ms.Length==0)return;
+                    var encoded=Convert.ToBase64String(ms.GetBuffer(),0,(int)ms.Length);
                     t.Icon="data:image/png;base64,"+encoded;
                     if(m.Marks.Any(x=>x.Url==t.Url)){m.MarkIcons[t.Url]=encoded;Dirty();State(true);}else State();
                 }catch{}

@@ -94,7 +94,6 @@ internal sealed partial class Browser
     internal static long Memory(int pid){try{using var p=Process.GetProcessById(pid);return p.WorkingSet64/1048576;}catch{return 0;}}
     async Task Tasks(){
         var procs=new Dictionary<int,string>{{Environment.ProcessId,"AyanaBrowser"}};
-        if(uiEnv!=null)foreach(var p in (await uiEnv).GetProcessInfos())procs[p.ProcessId]="UI · "+p.Kind;
         if(engine!=null)foreach(var p in (await engine).GetProcessInfos())procs[p.ProcessId]=p.Kind.ToString();
         Send(new{kind="tasks",items=procs.Select(p=>new{pid=p.Key,type=p.Value,mb=Memory(p.Key)})});
     }

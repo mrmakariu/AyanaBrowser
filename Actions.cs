@@ -29,11 +29,12 @@ internal sealed partial class Browser
         string Get(string k)=>j.TryGetProperty(k,out var val)?val.ToString():"";
         var cmd=Get("cmd");var v=Get("v");var k=Get("k");
         if(cmd=="ready"){
+            sentMarks=sentHistory=null;
             ready=true;Wallpaper();State(true);idle.Start();
             onReady?.Invoke();onReady=null;
             if(Program.Test&&!child){_=TestBrowser();return;}
             if(!guest&&ShouldLoadExtensions())_=LoadExtensionButtons();
-            if(m.On("warm"))_=Engine();
+            if(m.On("warm")&&Active.Url==""&&pendingLinks.Count==0&&!child) _=WarmSite();
             if(Program.UpdatedId is string updated){
                 Program.UpdatedId=null;
                 Toast(Program.UpdateFailed?T("Не удалось установить обновление. Восстановлена предыдущая версия.","Update failed. Previous version restored."):

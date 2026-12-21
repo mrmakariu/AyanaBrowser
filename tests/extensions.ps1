@@ -5,7 +5,7 @@ if(!(Test-Path (Join-Path $env:AYANA_TEST_EXTENSION 'manifest.json'))){throw "Mi
 $src=(Get-Item $PSScriptRoot).Parent.FullName
 $tmp=Join-Path ([IO.Path]::GetTempPath()) ('Ayana-Extension-'+[Guid]::NewGuid().ToString('N'))
 New-Item $tmp -ItemType Directory | Out-Null
-Copy-Item "$src\*.cs","$src\*.csproj","$src\app.ico","$src\packages.lock.json" -Exclude Checks.cs,WorkspaceTests.cs -Destination $tmp
+Copy-Item "$src\*.cs","$src\*.csproj","$src\app.ico","$src\packages.lock.json" -Exclude Checks.cs,WorkspaceTests.cs,SeriesTests.cs,SceneTests.cs,MemoryTests.cs -Destination $tmp
 Copy-Item "$src\ui" -Destination $tmp -Recurse
 Copy-Item "$PSScriptRoot\Extensions.cs" (Join-Path $tmp 'Smoke.cs') -Force
 Push-Location $tmp

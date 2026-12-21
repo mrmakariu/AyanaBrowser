@@ -47,21 +47,64 @@ internal sealed partial class Browser
             using var png=File.Create(Path.Combine(AppContext.BaseDirectory,name+".png"));
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
         }
-        Check(await Is("wallpaperMode()==='auto' && films.size===16"),"Combined art schedule is the default");
+        Check(await Is("wallpaperMode()==='auto' && films.size===20"),"Combined art schedule is the default");
         await core.ExecuteScriptAsync("""
             window.oldClock=clock;clock=(d)=>{oldClock(d);clearTimeout(sceneTimer);sceneTimer=sceneDue=0}
-            window.testYear=function(month,hour){
-              clock(new Date(2026,month,12,hour,15))
+            window.testYear=function(month,hour,day=12){
+              clock(new Date(2026,month,day,hour,15))
               const hero=$('#hero')
               window.checkArt=new Image();checkArt.src=hero.dataset.art
-              window.checkFilm=new Image();checkFilm.src=films.get(hero.dataset.art)
+              window.checkFilm=films.get(hero.dataset.art)
             }
             window.yearFrame=(el,key)=>{
               const file='life-'+key+'.gif'
-              return !el.querySelector('canvas')&&checkFilm.naturalWidth===1536&&checkFilm.naturalHeight===512&&
-                (motionOK()?el.dataset.film===file&&getComputedStyle(el).backgroundImage.includes(file):!el.dataset.film)
+              const canvas=el.querySelector(':scope > canvas.film')
+              return checkFilm===file&&(motionOK()?el.dataset.film===file&&
+                (canvas?canvas.width===1536&&canvas.height===512:getComputedStyle(el).backgroundImage.includes(file)):!el.dataset.film)
             }
             """);
+        Check(await Is("""
+            [new Date(2026,11,30,23,59,59),new Date(2026,11,31,0),new Date(2027,0,1,23,59,59),new Date(2027,0,2,0)]
+              .map(d=>wallKey(d.getHours(),d)).join(',')==='winter-night,newyear,newyear,winter-night'
+            """),"New Year starts Dec 31 and ends before Jan 2 at local midnight");
+        Check(await Is("""
+            [2027,2028].every(y=>{
+              let days=[]
+              for(let d=new Date(y,0,1,12);d.getFullYear()===y;d.setDate(d.getDate()+1)){
+                let k=wallKey(12,d)
+                if(holidays.some(h=>h.key===k))days.push((d.getMonth()+1)*100+d.getDate()+'-'+k)
+              }
+              return days.join(',')==='101-newyear,214-valentine,308-march,1031-halloween,1231-newyear'
+            })
+            """),"Holiday calendar in ordinary and leap years");
+        await core.ExecuteScriptAsync("show('menu')");
+        foreach(var (month,day,key) in new[]{(11,31,"newyear"),(1,14,"valentine"),(2,8,"march"),(9,31,"halloween")}){
+            await core.ExecuteScriptAsync($"testYear({month},19,{day})");
+            string ready=$"checkArt.complete&&checkArt.naturalWidth===2172&&yearFrame($('#hero'),'{key}')&&yearFrame($('#menuScene'),'{key}')";
+            for(int i=0;i<180&&!await Is(ready);i++)await Task.Delay(50);
+            Check(ValidFilm(key)&&await Is(ready),"Holiday artwork and synchronized looping GIF for "+key);
+            Check(await Is($"$('#menuScene strong').innerText===t(...holidays.find(h=>h.key==='{key}').greeting) && $('#talk').innerText.trim()===$('#menuScene strong').innerText"),"Holiday greeting for "+key);
+            if(capture||key=="newyear"){
+                await Task.Delay(750);
+                await Shot("holiday-"+key);
+            }
+        }
+        await core.ExecuteScriptAsync("show('appearance');$('.holidayGrid').scrollIntoView({block:'center'})");
+        for(int i=0;i<60&&!await Is("[...document.querySelectorAll('.holidayTile img')].every(x=>x.naturalWidth===444)");i++)await Task.Delay(50);
+        Check(await Is("document.querySelectorAll('.holidayTile small').length===4&&[...document.querySelectorAll('.holidayTile img')].every(x=>x.naturalWidth===444)"),"Holiday picker includes all thumbnails and dates");
+        await Task.Delay(330);await Shot("holiday-picker");
+        await core.ExecuteScriptAsync("$('[data-pref=holidays]').click()");
+        await Until(()=>m.Get("holidays")=="0");await Task.Delay(180);
+        Check(await Is("sceneSource(8,new Date(2026,11,31))==='scene-winter-morning.webp'"),"Holiday calendar switch returns to seasonal schedule");
+        await core.ExecuteScriptAsync("$('.holidayTile[data-v=newyear]').click()");
+        await Until(()=>m.Get("wallMode")=="newyear");await Task.Delay(180);
+        Check(await Is("sceneSource(14,new Date(2027,6,1))==='scene-newyear.webp'"),"Pinned holiday works year-round even with calendar disabled");
+        m.Prefs.Remove("holidays");m.Prefs.Remove("wallMode");State(true);
+        await Task.Delay(200);
+        await core.ExecuteScriptAsync("show();testYear(3,8)");
+        Check(await Is("!motionOK()||getComputedStyle($('.seasonFX .swallow')).animationName==='glide'"),"Daytime animated flight");
+        await core.ExecuteScriptAsync("testYear(3,23)");
+        Check(await Is("!motionOK()||getComputedStyle($('.seasonFX .meteor')).animationName==='meteor'"),"Nighttime animated sky");
         foreach(var (month,season) in new[]{(3,"spring"),(6,"summer"),(9,"autumn"),(11,"winter")}){
             foreach(var (hour,part) in new[]{(8,"morning"),(14,"day"),(19,"evening"),(23,"night")}){
                 var key=season+"-"+part;
@@ -69,11 +112,11 @@ internal sealed partial class Browser
                 await core.ExecuteScriptAsync($"testYear({month},{hour})");
                 for(int i=0;i<220;i++){
                     await Task.Delay(50);
-                    if(await Is("checkArt.complete&&checkArt.naturalWidth>1800&&checkFilm.naturalWidth>0"))break;
+                    if(await Is($"checkArt.complete&&checkArt.naturalWidth>1800&&yearFrame($('#hero'),'{key}')"))break;
                 }
                 Check(await Is($"checkArt.naturalWidth>1800 && $('#hero').dataset.art==='scene-{file}.webp' && document.body.dataset.season==='{season}' && document.body.dataset.tone==='{part}'"),"Decoded and selected "+key);
                 bool valid=ValidFilm(key),visible=await Is($"yearFrame($('#hero'),'{key}')");
-                if(!visible||!valid)Program.Report("GIF "+key+" structure="+valid+" "+await core.ExecuteScriptAsync("JSON.stringify([checkFilm.complete,checkFilm.src,checkFilm.naturalWidth,checkFilm.naturalHeight,document.hidden,$('#hero').dataset,getComputedStyle($('#hero')).backgroundImage])"));
+                if(!visible||!valid)Program.Report("GIF "+key+" structure="+valid+" "+await core.ExecuteScriptAsync("JSON.stringify([checkFilm,document.hidden,$('#hero').dataset,getComputedStyle($('#hero')).backgroundImage])"));
                 Check(valid&&visible,"Decoded looping 8-second GIF for "+key);
                 if(capture){
                     await Task.Delay(750);
@@ -83,8 +126,15 @@ internal sealed partial class Browser
             }
         }
         await core.ExecuteScriptAsync("show('menu');testYear(3,8)");
-        await Task.Delay(400);
+        for(int i=0;i<120&&!await Is("yearFrame($('#menuScene'),'spring-morning')&&yearFrame($('#hero'),'spring-morning')");i++)await Task.Delay(50);
         Check(await Is("yearFrame($('#menuScene'),'spring-morning')&&yearFrame($('#hero'),'spring-morning')"),"Animated spring morning in menu and hero");
+        if(await Is("motionOK() && 'ImageDecoder' in window && gifPlayback.position()!==undefined")){
+            Check(await Is("!!$('#hero > canvas.film')&&!!$('#menuScene > canvas.film')"),"Both surfaces use the original GIF decoder");
+            var before=await core.ExecuteScriptAsync("gifPlayback.position()");
+            await Task.Delay(540);
+            var after=await core.ExecuteScriptAsync("gifPlayback.position()");
+            Check(before!=after,"Original GIF frames advance during playback");
+        }
         if(capture)await Shot("year-menu");
         await core.ExecuteScriptAsync("show('appearance');document.querySelector('[data-cmd=wallSeason][data-v=summer]').click()");
         if(capture){await Task.Delay(750);await Shot("year-picker");}
@@ -93,7 +143,7 @@ internal sealed partial class Browser
         Check(await Is("sceneSource(8,new Date(2026,0,1))==='scene-summer-night.webp'&&seasonFor(new Date(2026,0,1))==='summer'"),"Pinned season and time override the date");
         await core.ExecuteScriptAsync("post('pref','0','liveScene')");
         await Until(()=>!m.On("liveScene",true));await Task.Delay(150);
-        Check(await Is("!$('#hero').dataset.film&&!$('#hero').style.backgroundImage.includes('.gif')&&$('#hero').style.backgroundImage.includes('scene-summer-night.webp')"),"Live effects can be turned off independently");
+        Check(await Is("!$('#hero').dataset.film&&!$('#hero > canvas.film')&&!$('#hero').style.backgroundImage.includes('.gif')&&$('#hero').style.backgroundImage.includes('scene-summer-night.webp')"),"Live effects can be turned off independently");
         m.Prefs.Remove("wallMode");m.Prefs.Remove("liveScene");State(true);
         await core.ExecuteScriptAsync("clock=oldClock;show();clock()");
         await Task.Delay(350);

@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>0.10.0</Version>
+    <Version>0.10.2</Version>
     <Company>AyanaBrowser</Company>
     <Product>AyanaBrowser</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -21,7 +21,7 @@
     <PackageReference Include="QRCoder" Version="1.10.0"/>
     <PackageReference Include="AngleSharp" Version="1.11.2"/>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.31"/>
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16"/>
   </ItemGroup>
   <Target Name="UseWinFormsOnly" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>

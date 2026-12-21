@@ -164,8 +164,12 @@ internal sealed class Model
     public string Get(string key,string alt="")=>Prefs.GetValueOrDefault(key,alt);
     public bool On(string k,bool value=false)=>Get(k,value?"1":"0")=="1";
     public int Num(string k,int value)=>int.TryParse(Get(k),out int n)?n:value;
-    public static Model Read(string path)=>JsonSerializer.Deserialize<Model>(ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser),Program.Json)??throw new InvalidDataException();
-    public void Save(string path)=>Program.Atomic(path,ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(this,Program.Json),null,DataProtectionScope.CurrentUser));
+    public static Model Read(string path){
+        var json=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
+        try{return JsonSerializer.Deserialize<Model>(json,Program.Json)??throw new InvalidDataException();}
+        finally{CryptographicOperations.ZeroMemory(json);}
+    }
+    public void Save(string path)=>SessionWriter.Save(this,path);
 }
 internal sealed class Page
 {

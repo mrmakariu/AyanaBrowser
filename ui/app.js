@@ -36,7 +36,10 @@ for(const element of ['#stage','#drawer','#body'])layoutWatcher.observe($(elemen
 window.onresize=layout
 function update(el,html){
  const e=typeof el==='string'?$(el):el
- if(e._html!==html){e.innerHTML=html;e._html=html}
+ if(e._html!==html){
+  if(e.id==='menuScene')gifPlayback.release(e)
+  e.innerHTML=html;e._html=html
+ }
 }
 function title(x){return x.title||x.url||t('Новая вкладка','New tab')}
 function fav(x){return `<span class="fav">${x.busy?ico('loader-circle','spin'):x.icon?`<img src="${esc(x.icon)}">`:ico(x.pin?'pin':x.url?'globe':'sparkles')}</span>`}
@@ -55,7 +58,7 @@ const translateTarget=()=>select('translator',t('Способ перевода',
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.0')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.2')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function notice(){
@@ -283,28 +286,35 @@ function renderTabs(vertical){
  const alive=new Set(list.map(o=>o.id))
  const animate=target._space===S.space&&motionOK()&&on('tabMotion',true)
  target._space=S.space
+ const changed=animate&&(nodes.size!==alive.size||list.some(x=>!nodes.has(x.id)))
  const positions=new Map()
- if(animate)for(const [id,item] of nodes)positions.set(id,item.el.getBoundingClientRect())
+ if(changed)for(const [id,item] of nodes)positions.set(id,item.el.getBoundingClientRect())
  for(const [id,item] of nodes)if(!alive.has(id)){
   if(animate)leaveTab(item.el,positions.get(id),vertical)
   item.el.remove();nodes.delete(id)
  }
+ const language=g('lang'),preview=on('tabPreview',true)
  let cursor=target.firstElementChild
  for(const x of list){
-  const html=tab(x)
   let item=nodes.get(x.id)
-  if(!item||item.html!==html){
+  const prev=item?.data,active=x.id===S.active||x.id===S.split,mini=x.id===S.mini
+  // A state message for one title or spinner should not rebuild every tab's SVG markup.
+  if(!prev||prev.title!==x.title||prev.url!==x.url||prev.group!==x.group||
+    prev.busy!==x.busy||prev.pin!==x.pin||prev.icon!==x.icon||prev.asleep!==x.asleep||
+    prev.muted!==x.muted||prev.playing!==x.playing||item.active!==active||
+    item.mini!==mini||item.language!==language||item.preview!==preview){
+   const html=tab(x)
    const el=document.createElement('template')
    el.innerHTML=html
    const next=el.content.firstElementChild
    if(item){if(item.el===cursor)cursor=next;item.el.replaceWith(next)}
-   item={html,el:next}
+   item={data:x,active,mini,language,preview,el:next}
    nodes.set(x.id,item)
   }
   if(item.el!==cursor)target.insertBefore(item.el,cursor)
   cursor=item.el.nextElementSibling
  }
- if(animate&&(positions.size!==alive.size||list.some(x=>!positions.has(x.id))))for(const [id,{el}] of nodes){
+ if(changed)for(const [id,{el}] of nodes){
   const before=positions.get(id)
   if(!before){
    el.animate([{opacity:0,transform:vertical?'translateX(-22px) scale(.93)':'translateY(12px) scale(.86)'},{opacity:1,transform:'none'}],{duration:225,easing:'cubic-bezier(.15,.83,.3,1)'})
@@ -339,6 +349,20 @@ function chromeUI(){
  lastActive=A.id
 }
 const seasons=['winter','spring','summer','autumn']
+// Calendar days use the local clock, including the two dates across New Year.
+const holidays=[
+ {key:'newyear',days:[1231,101],season:'winter',name:['Новый год','New Year'],date:['31 дек — 1 янв','Dec 31 – Jan 1'],greeting:['С Новым годом!','Happy New Year!']},
+ {key:'valentine',days:[214],season:'spring',name:['День влюблённых','Valentine’s Day'],date:['14 февраля','February 14'],greeting:['С Днём влюблённых!','Happy Valentine’s Day!']},
+ {key:'march',days:[308],season:'spring',name:['8 Марта','Women’s Day'],date:['8 марта','March 8'],greeting:['С 8 Марта!','Happy Women’s Day!']},
+ {key:'halloween',days:[1031],season:'autumn',name:['Хэллоуин','Halloween'],date:['31 октября','October 31'],greeting:['С Хэллоуином!','Happy Halloween!']}
+]
+function holidayFor(date){
+ const day=(date.getMonth()+1)*100+date.getDate()
+ return holidays.find(h=>h.days.includes(day))?.key
+}
+function holidayArt(src){
+ return holidays.find(h=>src==='scene-'+h.key+'.webp')
+}
 let gallerySeason=''
 const seasonNames=()=>[t('Зима','Winter'),t('Весна','Spring'),t('Лето','Summer'),t('Осень','Autumn')]
 function seasonFor(date){
@@ -350,18 +374,34 @@ function motionOK(){
  return !document.body.classList.contains('quiet')&&!matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 function decorate(date,src){
- const season=src&&on('seasonDecor',true)&&wallpaperMode()!=='custom'?seasonFor(date):''
- document.body.classList.toggle('windowRain',src==='scene-autumn-night.webp')
+ const holiday=holidayArt(src)
+ const season=src&&on('seasonDecor',true)&&wallpaperMode()!=='custom'?(holiday?.season||seasonFor(date)):''
+ const rain=src==='scene-autumn-night.webp'
+ document.body.classList.toggle('windowRain',rain)
  if(document.body.dataset.season!==season)document.body.dataset.season=season
  document.querySelectorAll('.seasonFX').forEach(el=>{
-  const count=season&&motionOK()?(el.closest('#menuScene')?6:15):0
-  if(el.childElementCount===count)return
+  const small=!!el.closest('#menuScene')
+  const active=season&&motionOK()&&!rain
+  const scene=active?src:''
+  if(el.dataset.scene===scene)return
+  el.dataset.scene=scene
   el.replaceChildren()
+  if(!active)return
+  const count=small?6:holiday?9:15
   for(let i=0;i<count;i++){
    const part=document.createElement('i')
    const x=(i*37%98)
    part.style.cssText='left:'+(x>61&&x<89?(i%2?x-36:91+i%7):x)+'%;--size:'+(4+(i*13)%6)+'px;--drift:'+(i%2?-26:23)+'px;--speed:'+([12,8,24,12,8,12][i%6])+'s;animation-delay:-'+((i+1)*5.11%14)+'s'
    el.append(part)
+  }
+  // The holiday films already include their own fireworks and flying silhouettes.
+  if(holiday||!src.startsWith('scene-'))return
+  const night=['night','evening'].includes(document.body.dataset.tone)
+  for(let i=0;i<(small?1:night?2:3);i++){
+   const detail=document.createElement('b')
+   detail.className=night?'meteor':'swallow'
+   detail.style.setProperty('--order',i)
+   el.append(detail)
   }
  })
 }
@@ -371,12 +411,12 @@ function phase(hour){return hour<5||hour>=22?'night':hour<12?'morning':hour<18?'
 function wallpaperMode(){
  const v=g('wallMode',D.wallPath?'custom':'auto')
  if(v==='custom'&&D.wallPath)return v
- if(['classic','clock','calendar'].includes(v)||seasons.includes(v)||phases.includes(v))return v
+ if(holidays.some(h=>h.key===v)||['classic','clock','calendar'].includes(v)||seasons.includes(v)||phases.includes(v))return v
  return seasons.some(s=>phases.some(p=>s+'-'+p===v))?v:'auto'
 }
 function wallKey(hour,n){
  const mode=wallpaperMode()
- if(mode==='auto')return seasonFor(n)+'-'+phase(hour)
+ if(mode==='auto')return (on('holidays',true)&&holidayFor(n))||seasonFor(n)+'-'+phase(hour)
  if(mode==='clock')return phase(hour)
  if(mode==='calendar')return seasonFor(n)
  return mode
@@ -399,6 +439,7 @@ function artworkOptions(){
  const slots=seasons.map((key,i)=>`<button ${attrs('wallSeason',key)} aria-pressed="${which===key}">${seasonNames()[i]}</button>`).join('')
  const preview=(key,label,cl='')=>choice(key,`<img src="thumb-${assetKey(key)}.webp" alt=""><span>${label}</span>`,'wallTile '+cl+(mode==='auto'&&current===key?' wallNow':''))
  const cells=phases.map((key,i)=>preview(which+'-'+key,names[i],'yearTile')).join('')
+ const festive=holidays.map(h=>preview(h.key,`${t(...h.name)}<small>${t(...h.date)}</small>`,'holidayTile')).join('')
  const classicTime=phases.map((key,i)=>preview(key,names[i],'oldTile')).join('')
  const classicSeason=seasons.map((key,i)=>preview(key,seasonNames()[i],'seasonTile')).join('')
  const file=D.wallPath?choice('custom',t('Мой фон','My image'),'soft'):''
@@ -408,13 +449,19 @@ function artworkOptions(){
   `<div class="seasonRow" role="group" aria-label="${t('Сезон','Season')}">${slots}</div><div class="wallGrid yearGrid">${cells}</div>`+
   p(t('Нажмите на картинку, чтобы закрепить её. Автосмена по местному времени — 05:00, 12:00, 18:00 и 22:00.','Select a picture to pin it. Automatic changes at 05:00, 12:00, 18:00 and 22:00 local time.'))+
   toggle('liveScene',t('Живые GIF с Аяной','Animated Ayana GIFs'),true)+toggle('seasonDecor',t('Сезонные эффекты','Seasonal effects'),true)+toggle('motion',t('Плавные анимации','Smooth animations'),true)+
+  h(t('Праздничные фоны','Holiday backgrounds'))+
+  toggle('holidays',t('Включать по календарю','Show on holidays'),true)+
+  p(t('Работает в режиме «По сезону и времени суток». Закреплённый фон останется на месте.','Applies in “Season and time of day” mode. Pinned images stay in place.'))+
+  `<div class="wallGrid holidayGrid">${festive}</div>`+
   `<details class="oldGallery" ${old?'open':''}><summary>${t('Прежние коллекции','Earlier collections')}</summary>${choice('clock',ico('clock')+t('По времени суток','By time of day'),'wallAuto')}<div class="wallGrid">${classicTime}</div>${choice('calendar',ico('calendar-days')+t('По времени года','By season'),'wallAuto')}<div class="wallGrid">${classicSeason}</div></details>`+
   `<div class="wallTools">${choice('classic',t('Классика','Classic'),'soft')}${file}${btn(t('Выбрать файл','Choose image'),'wall','','soft')}${reset}</div>`+
   (!on('decor',true)||!on('mascot',true)?p(t('Для сцен с Аяной включите иллюстрации и показ Аяны.','Enable illustrations and Ayana to see the scenes.')):'')+
   (S.guest?p(t('В инкогнито используются собственные фоны.','Incognito uses its own artwork.')):'')
 }
-function greeting(hour=new Date().getHours()){
+function greeting(hour=new Date().getHours(),src=$('#hero').dataset.art){
  if(S.guest)return t('Сегодня я инкогнито','Incognito today')
+ const holiday=holidayArt(src)
+ if(holiday)return t(...holiday.greeting)
  switch(phase(hour)){
  case 'morning':return t('Доброе утро!','Good morning!')
  case 'day':return t('Добрый день!','Good afternoon!')
@@ -422,8 +469,8 @@ function greeting(hour=new Date().getHours()){
  default:return t('Доброй ночи!','Good night!')
  }
 }
-function talk(hour){
- const lines=[greeting(hour),t('Что сегодня ищем?','What are we looking for?'),t('Ещё одну вкладочку?','One more tab?'),t('Пора потянуться!','Time for a stretch!'),t('Запишем идею?','Got an idea?')]
+function talk(hour,src){
+ const lines=[greeting(hour,src),t('Что сегодня ищем?','What are we looking for?'),t('Ещё одну вкладочку?','One more tab?'),t('Пора потянуться!','Time for a stretch!'),t('Запишем идею?','Got an idea?')]
  update('#talk',on('mascot',true)&&on('speech',true)?`<button data-cmd="talk" class="speech pop">${lines[quote]}${ico('heart')}</button>`:'')
  $('#talk').style.right=g('pos')==='left'?'auto':'9%'
  $('#talk').style.left=g('pos')==='left'?'6%':'auto'
@@ -435,30 +482,40 @@ const films=new Map(seasons.flatMap(season=>phases.map(time=>{
  const key=season+'-'+time
  return ['scene-'+assetKey(key)+'.webp','life-'+key+'.gif']
 })))
+for(const {key} of holidays)films.set('scene-'+key+'.webp','life-'+key+'.gif')
 function paintScene(el,src,visible=true){
  const film=visible&&!document.hidden&&!el.hasAttribute('data-offscreen')&&motionOK()&&on('liveScene',true)?films.get(src)||'':''
  if(el.dataset.art===src&&el.dataset.film===film)return
+ let covered=false
  if(el.id==='hero'&&src!==el.dataset.art&&src&&el.dataset.art?.startsWith('scene-')&&motionOK()&&visible){
   const old=document.createElement('i')
   old.style.backgroundImage=el.style.backgroundImage
+  const last=el.querySelector(':scope > canvas.film')
+  if(last){old.append(last);covered=true}
+  gifPlayback.release(el)
   el.replaceChildren(old)
-  old.onanimationend=()=>old.remove()
- }else if(el.id==='hero')el.replaceChildren()
+  old.onanimationend=()=>{gifPlayback.release(old);old.remove()}
+ }else{
+  gifPlayback.release(el)
+  if(el.id==='hero')el.replaceChildren()
+ }
  el.dataset.art=src
  el.dataset.film=film
- el.style.backgroundImage=film?'url("'+film+'"),url("'+src+'")':src?'url("'+src+'")':''
+ el.style.backgroundImage=src&&!(film&&covered)?'url("'+src+'")':''
 }
 const filmVisibility=new IntersectionObserver(entries=>{
  for(const {target,isIntersecting} of entries){
   target.toggleAttribute('data-offscreen',!isIntersecting)
   if(target.dataset.art)paintScene(target,target.dataset.art,isIntersecting&&!$('#home').hidden)
  }
+ gifPlayback.sync()
 })
 filmVisibility.observe($('#hero'))
 function clock(n=new Date()){
  const homeVisible=S.tabs&&!A.url&&!A.error,menu=$('#menuScene')
  if(!homeVisible&&!menu||document.hidden){
   for(const el of [$('#hero'),menu])if(el?.dataset.film)paintScene(el,el.dataset.art,false)
+  gifPlayback.stop()
   clearTimeout(sceneTimer);sceneDue=sceneTimer=0;return
  }
  const hour=n.getHours(),src=sceneSource(hour,n),lang=t('ru-RU','en-US')
@@ -474,14 +531,15 @@ function clock(n=new Date()){
    const d=fmt.format(n)
    update('#date',ico('calendar-days')+d[0].toUpperCase()+d.slice(1))
   }
-  talk(hour)
+  talk(hour,src)
  }
  if(!homeVisible&&$('#hero').dataset.film)paintScene($('#hero'),$('#hero').dataset.art,false)
  if(menu){
   menu.hidden=!src
   paintScene(menu,src)
-  update('#menuScene',`<i class="seasonFX" aria-hidden="true"></i><strong>${on('speech',true)&&on('mascot',true)?greeting(hour):t('Оформление','Appearance')}</strong><span>${on('clock',true)?time:ico('sliders-horizontal')}</span>`)
+  update('#menuScene',`<i class="seasonFX" aria-hidden="true"></i><strong>${on('speech',true)&&on('mascot',true)?greeting(hour,src):t('Оформление','Appearance')}</strong><span>${on('clock',true)?time:ico('sliders-horizontal')}</span>`)
  }
+ gifPlayback.sync()
  decorate(n,src)
  const due=Math.floor(Date.now()/60000)*60000+60024
  if(sceneDue!==due){
@@ -997,7 +1055,11 @@ chrome.webview.addEventListener('message',e=>{
  case 'state':{
   const prev=g('lang'),oldHost=S.siteHost
   S=msg
-  if(msg.info)D=msg.info
+  if(msg.info){
+   if(msg.info.history==null)msg.info.history=D.history
+   if(msg.info.marks==null)msg.info.marks=D.marks
+   D=msg.info
+  }
   A=S.tabs.find(o=>o.id===S.active)
   if(panel==='aya')provider()
   render()

@@ -79,7 +79,7 @@ internal sealed partial class Browser
             using var png=File.Create(Path.Combine(AppContext.BaseDirectory,key+"-preview.png"));
             await shell.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,png);
         }
-        Check(!ShouldLoadExtensions()&&engine==null,"Empty profile needs no background site engine at startup");
+        Check(!ShouldLoadExtensions()&&service==null&&m.Tabs.All(t=>t.Core==null),"Empty profile creates only the shell controller");
         Check(await Is("[0,4,5,11,12,17,18,21,22,23].map(phase).join(',')==='night,night,morning,morning,day,day,evening,evening,night,night'"),"Local-time artwork boundaries including midnight");
         // Keep real minute boundaries from overwriting the simulated dates in this test.
         await shell.ExecuteScriptAsync("window.realClock=clock;clock=(n=new Date())=>{realClock(n);clearTimeout(sceneTimer);sceneTimer=sceneDue=0}");
@@ -108,9 +108,9 @@ internal sealed partial class Browser
         Check(await Is("!motionOK()||getComputedStyle($('#drawer')).animationName==='menuIn'"),"Menu entrance honors motion setting");
         await shell.ExecuteScriptAsync("post('pref','0','motion')");
         await Until(()=>!m.On("motion",true));await Task.Delay(160);
-        Check(await Is("!document.querySelector('.seasonFX i')&&getComputedStyle($('#drawer')).animationName==='none'"),"Reduced motion removes menu and seasonal animation");
+        Check(await Is("!document.querySelector('.seasonFX > *')&&getComputedStyle($('#drawer')).animationName==='none'"),"Reduced motion removes menu and seasonal animation");
         m.Prefs.Remove("motion");m.Prefs["eco"]="1";State(true);await Task.Delay(150);
-        Check(await Is("!motionOK()&&!document.querySelector('.seasonFX i')"),"Eco mode removes seasonal motion");
+        Check(await Is("!motionOK()&&!document.querySelector('.seasonFX > *')"),"Eco mode removes seasonal motion");
         m.Prefs.Remove("eco");State(true);await Task.Delay(180);
         await shell.ExecuteScriptAsync("show('appearance')");
         await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=scene][data-v=evening]').click()");
@@ -127,7 +127,7 @@ internal sealed partial class Browser
         m.QuickArt[m.Quick[0].Url]=encoded;
         Active.Icon="data:image/png;base64,"+encoded;
         State(true);await Task.Delay(420);
-        Check(await Is("wallpaperMode()==='custom'&&$('#hero').dataset.art===D.wallPath&&D.wallPath.startsWith('image/')"),"Existing custom wallpaper is preserved");
+        Check(await Is("wallpaperMode()==='custom'&&$('#hero').dataset.art===D.wallPath&&sceneSource(8,new Date(2027,0,1))===D.wallPath&&D.wallPath.startsWith('image/')"),"Existing custom wallpaper is preserved");
         Check(await Is("document.querySelector('#quick img').naturalWidth>0 && document.querySelector('.tab.active img').naturalWidth>0 && !JSON.stringify([S.tabs,D.quickArt]).includes('iVBOR')"),"Local tile and favicon resources replace inline image payloads");
         await shell.ExecuteScriptAsync("post('pref','auto','wallMode')");
         await Until(()=>m.Get("wallMode")=="auto");await Task.Delay(150);

@@ -9,6 +9,10 @@
 .oldGallery summary{cursor:pointer;padding:9px 1px;color:var(--muted);font-weight:700}
 .oldGallery summary:hover{color:var(--a)}
 #hero{overflow:hidden}
+canvas.film{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:68% 42%;pointer-events:none}
+#menuScene canvas.film{z-index:-2}
+@container(min-width:2200px){#hero canvas.film{object-position:68% 34%}}
+@container(max-width:620px){#hero canvas.film{object-position:76% 40%}}
 #hero>i{z-index:2;animation-duration:.65s}
 #menuScene:before{z-index:-1}
 @container(min-width:890px){
@@ -16,3 +20,65 @@
 }
 .windowRain .seasonFX{display:none}
 body[data-season=summer]:is([data-tone=day],[data-tone=morning]) .seasonFX i{background:#fffcdd;box-shadow:0 0 7px 2px #fffaca85;scale:.52}
+body[data-tone=newyear]{--sky:#ffc777}
+body[data-tone=valentine]{--sky:#ff80b0}
+body[data-tone=march]{--sky:#ffa6c4}
+body[data-tone=halloween]{--sky:#ff9e56}
+.holidayTile img{height:auto;aspect-ratio:2.08;object-position:72% 45%}
+.holidayTile span{padding:9px 10px 10px;overflow-wrap:anywhere}
+.holidayTile small{display:block;color:var(--muted);font-weight:500;font-size:11px;margin-top:3px}
+.holidayTile .chosen{right:7px;bottom:7px}
+.holidayTile.wallNow{border-color:var(--a)}
+.holidayTile.wallNow small{color:var(--a)}
+body[data-tone=valentine] .seasonFX i{
+ width:calc(var(--size)*1.5);height:calc(var(--size)*1.42);border-radius:0;
+ background:linear-gradient(115deg,#ffdce8,#ff638c);clip-path:polygon(50% 95%,8% 52%,1% 28%,10% 12%,27% 6%,41% 10%,50% 22%,60% 10%,75% 6%,90% 12%,99% 28%,92% 52%)
+}
+body[data-tone=halloween] .seasonFX i{background:#ffad49;clip-path:none;box-shadow:0 0 12px #fb6722;scale:.35;animation-name:glow}
+body[data-season=spring] .seasonFX i,body[data-season=autumn]:not([data-tone=halloween]) .seasonFX i{animation-name:tumble}
+@keyframes tumble{
+ 0%{transform:translate(0,0) rotate(25deg)}
+ 17%{opacity:.83;transform:translate(calc(var(--drift)*1.6),17cqh) rotate(84deg) scaleX(.42)}
+ 34%{transform:translate(var(--drift),34cqh) rotate(162deg) scaleX(.98)}
+ 58%{transform:translate(calc(var(--drift)*-.34),57cqh) rotate(235deg) scaleX(.33)}
+ 76%{opacity:.63;transform:translate(var(--drift),77cqh) rotate(179deg)}
+ 100%{transform:translate(calc(var(--drift)*1.8),calc(100cqh + 28px)) rotate(330deg) scaleX(.51)}
+}
+.seasonFX b{position:absolute;display:block;opacity:0}
+.seasonFX .meteor{
+ top:calc(2% + 13% * var(--order));left:calc(56% + 5% * var(--order));
+ width:clamp(35px,8cqw,136px);height:1.6px;border-radius:100%;
+ background:linear-gradient(90deg,white,#fff3ca85 27%,transparent);
+ animation:meteor 12s calc(-3s - 7s * var(--order)) linear infinite
+}
+.meteor:before{content:'';position:absolute;left:0;top:-1px;width:3px;height:3px;border-radius:50%;background:#fffaf0;box-shadow:0 0 7px 2px #fff3bbad}
+@keyframes meteor{
+ 0%{transform:translate(0,-6cqh) rotate(-23deg) scaleX(.4)}
+ 2.7%{opacity:.95}
+ 6.5%{opacity:.7}
+ 10%,100%{transform:translate(-23cqw,24cqh) rotate(-23deg);opacity:0}
+}
+.seasonFX .swallow{
+ top:calc(13% + var(--order)*4%);left:0;
+ width:clamp(12px,1.52cqw,27px);height:clamp(7px,.92cqw,16px);
+ scale:calc(.94 - .13 * var(--order));animation:glide 17s calc(-5s + 1.05s * var(--order)) linear infinite
+}
+.swallow:before,.swallow:after{content:'';position:absolute;inset:0 50% 0 0;
+ background:#322337;clip-path:polygon(0 13%,35% 18%,66% 33%,100% 72%,100% 97%,57% 51%,31% 34%);
+ transform-origin:100% 89%;animation:wings 2.9s calc(-.32s * var(--order)) ease-in-out infinite}
+.swallow:after{inset:0 0 0 50%;scale:-1 1;transform-origin:50% 89%;clip-path:polygon(0 13%,35% 18%,66% 33%,100% 72%,100% 97%,57% 51%,31% 34%)}
+@keyframes wings{
+ 0%,35%,100%{transform:scaleY(.88)}
+ 6%,18%,30%{transform:scaleY(-.46)}
+ 12%,24%{transform:scaleY(1)}
+ 60%{transform:scaleY(.54)}
+}
+@keyframes glide{
+ 0%{transform:translate(-2cqw,4cqh)}
+ 10%{opacity:.48}
+ 30%{transform:translate(22cqw,-5cqh) rotate(-7deg)}
+ 52%{transform:translate(39cqw,2cqh) rotate(8deg);opacity:.69}
+ 75%,100%{transform:translate(59cqw,-5cqh) rotate(-5deg);opacity:0}
+}
+#menuScene .swallow{scale:.6}
+#banner.still .seasonFX b,#banner.still .seasonFX b:before,#banner.still .seasonFX b:after{animation-play-state:paused}
