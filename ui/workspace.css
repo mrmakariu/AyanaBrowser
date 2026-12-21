@@ -26,16 +26,16 @@
 #musicHelp{border-bottom:1px solid var(--line);font-size:12px}
 #musicHost{font-size:12px;color:var(--muted);padding:0 6px 8px}
 #musicSpace{flex:1;min-height:0;background:#141414}
-#drawer.shortsPane{width:min(390px,52vw);padding-bottom:0}
-#drawer.shortsPane #panelHead{padding:9px 5px 9px 10px;gap:6px;font-size:15px}
-.shortsPane #panelHead>svg{width:21px;height:21px}
-#drawer.shortsPane #body{display:flex;flex-direction:column;overflow:hidden;padding:0}
-#shortsSpace{flex:1;min-height:0;background:#101014;display:grid;place-items:center}
-#shortsSpace p{padding:20px;text-align:center}
-.shortsControls{display:flex;align-items:center;gap:6px;padding:8px 5px 9px}
-.shortsControls .toggle{font-weight:600;flex:1;font-size:13px;margin-right:5px}
-.shortsControls button{background:var(--field);border:1px solid var(--line);border-radius:50%}
-.shortsControls button:hover{background:var(--tint);color:var(--a)}
+#drawer.shortsPane{width:min(390px,52vw);bottom:auto;border-radius:4px 4px 15px 15px}
+#drawer.shortsPane #panelHead{display:none}
+#drawer.shortsPane #body{overflow:hidden;padding:0;container-type:inline-size}
+#shortsSpace{width:100%;aspect-ratio:9/16;overflow:hidden;background:#101014;display:grid;place-items:center}
+#shortsSpace p{padding:10px;text-align:center}
+.shortsControls .toggle{height:42px;padding:0 16px;font-weight:600;font-size:13px}
+#drawer.shortsPane #paneGrip{top:auto;height:42px;width:12px}
+#drawer.shortsPane #paneGrip::after{top:12px;bottom:12px;left:5px;width:2px}
+@container (width < 175px){.shortsControls .toggle{padding:0 11px;font-size:11px;gap:2px}}
+@container (width < 135px){.shortsControls .toggle{font-size:0;justify-content:center}}
 .listTrack .row svg{color:#39bb75}
 .musicWide #body{padding:0 10px 8px}
 .musicWide .songBox{display:none}

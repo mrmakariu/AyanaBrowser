@@ -74,6 +74,29 @@ internal sealed partial class Browser
         }finally{shortsChanging=false;}
     }
 
+    // The only control in the borderless player. Keep native keyboard and
+    // accessibility support while matching the switch in the sidebar.
+    sealed class ShortsSwitch : CheckBox
+    {
+        public ShortsSwitch(){
+            AutoSize=false;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int h=Math.Max(4,(int)Math.Round(Height*.48)),w=(int)Math.Round(h*1.7);
+            int y=(Height-h)/2,x=(Width-w)/2,pad=Math.Max(1,h*3/20);
+            using var track=new SolidBrush(Checked?Color.FromArgb(255,146,185):Color.FromArgb(81,76,93));
+            using var thumb=new SolidBrush(Checked?Color.FromArgb(40,24,42):Color.White);
+            using var path=new System.Drawing.Drawing2D.GraphicsPath();
+            path.AddArc(x,y,h,h,90,180);path.AddArc(x+w-h,y,h,h,270,180);path.CloseFigure();
+            g.FillPath(track,path);
+            g.FillEllipse(thumb,x+pad+(Checked?w-h:0),y+pad,h-2*pad,h-2*pad);
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(x-2,y-2,w+4,h+4),ForeColor,BackColor);
+        }
+    }
+
     // Keep the original YouTube document, session and playback position. Chromium's
     // video-only PiP surface cannot host the navigation controls of a Shorts feed.
     async Task PopShorts(Page page){
@@ -90,47 +113,50 @@ internal sealed partial class Browser
             if(response!="true"){Toast(T("Запустите доступный ролик Shorts.","Start a supported Short first."));return;}
             var screen=Screen.FromControl(this).WorkingArea;
             int ScalePx(int value)=>(int)Math.Round(value*DeviceDpi/96.0);
-            int height=Math.Min(ScalePx(638),(int)(screen.Height*.8));
+            int barHeight=ScalePx(42),gap=ScalePx(20);
+            int MaxWidth(Rectangle area)=>Math.Max(1,Math.Min(area.Width-2*gap,(area.Height-2*gap-barHeight)*9/16));
+            Size Fit(int width)=>new(width,(int)Math.Round(width*16.0/9)+barHeight);
             var win=new Form{
                 Text="YouTube Shorts · Ayana",TopMost=true,ShowInTaskbar=false,
-                BackColor=Color.FromArgb(25,22,32),ForeColor=Color.White,
-                AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.SizableToolWindow,
-                StartPosition=FormStartPosition.Manual,MinimumSize=new Size(ScalePx(290),ScalePx(360)),
-                ClientSize=new Size(Math.Max(ScalePx(304),(height-ScalePx(80))*9/16),height),
-                KeyPreview=true
+                BackColor=Color.FromArgb(29,27,35),ForeColor=Color.White,
+                AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.None,
+                StartPosition=FormStartPosition.Manual,
+                ClientSize=Fit(Math.Min(ScalePx(324),MaxWidth(screen))),KeyPreview=true
             };
             shortsWindow=win;shortsPage=page;
-            win.Location=Program.Test?new(-25000,-25000):new(screen.Right-win.Width-ScalePx(20),screen.Bottom-win.Height-ScalePx(20));
-            var bar=new TableLayoutPanel{Dock=DockStyle.Bottom,Height=ScalePx(80),ColumnCount=3,RowCount=2,Padding=new Padding(ScalePx(4))};
-            bar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            bar.RowStyles.Add(new RowStyle(SizeType.Absolute,ScalePx(31)));
-            void ActionButton(string name,string label,int width,Action run,bool primary=false){
-                bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,width));
-                var button=new Button{
-                    Dock=DockStyle.Fill,Name=name,Text=label,AccessibleName=label,FlatStyle=FlatStyle.Flat,
-                    BackColor=primary?Color.FromArgb(255,152,190):Color.FromArgb(45,40,55),
-                    ForeColor=primary?Color.FromArgb(39,20,34):Color.White,Cursor=Cursors.Hand,
-                    Margin=new Padding(ScalePx(3)),UseMnemonic=false
-                };
-                button.FlatAppearance.BorderSize=0;
-                button.Click+=(_,_)=>run();
-                bar.Controls.Add(button);
-            }
-            ActionButton("previous","↑ "+T("Назад","Previous"),29,()=>_=StepShort(-1));
-            ActionButton("next","↓ "+T("Далее","Next"),29,()=>_=StepShort(1));
-            ActionButton("return",T("Во вкладку","Back to tab"),42,()=>{
-                ReturnShorts();
-                if(!IsLive||!m.Tabs.Contains(page))return;
-                if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
-                Activate();SelectPage(page);
-            },true);
-            var autoBox=shortsAutoBox=new CheckBox{
-                Name="autoShorts",Text=T("Автолистание Shorts","Auto-scroll Shorts"),
-                Dock=DockStyle.Fill,Margin=new Padding(ScalePx(7),0,0,0),
-                ForeColor=Color.FromArgb(255,195,216),Checked=m.On("autoShorts"),Cursor=Cursors.Hand
+            win.Location=Program.Test?new(-25000,-25000):new(screen.Right-win.Width-gap,screen.Bottom-win.Height-gap);
+            var bar=new Panel{Dock=DockStyle.Bottom,Height=barHeight,Padding=new Padding(0,0,ScalePx(12),0)};
+            var caption=T("Автолистание","Auto-scroll");
+            var autoBox=shortsAutoBox=new ShortsSwitch{
+                Name="autoShorts",AccessibleName=caption,Checked=m.On("autoShorts"),
+                Dock=DockStyle.Right,Width=ScalePx(42),Cursor=Cursors.Hand
             };
             autoBox.Click+=(_,_)=>SetAutoShorts(autoBox.Checked);
-            bar.Controls.Add(autoBox,0,1);bar.SetColumnSpan(autoBox,3);
+            bar.Controls.Add(autoBox);
+            bar.Paint+=(_,e)=>TextRenderer.DrawText(e.Graphics,caption,bar.Font,
+                new Rectangle(ScalePx(14),0,Math.Max(1,autoBox.Left-ScalePx(16)),bar.Height),bar.ForeColor,
+                TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+            bar.Resize+=(_,_)=>bar.Invalidate();
+            // The label doubles as a drag handle. Resize from the bottom right
+            // while keeping the video at 9:16 independently of the switch row.
+            Point start=default;Rectangle bounds=default;bool resizing=false;
+            bool AtCorner(Point p)=>p.X>=bar.Width-bar.Padding.Right;
+            bar.MouseDown+=(_,e)=>{
+                if(e.Button!=MouseButtons.Left)return;
+                start=Cursor.Position;bounds=win.Bounds;resizing=AtCorner(e.Location);bar.Capture=true;
+            };
+            bar.MouseMove+=(_,e)=>{
+                if(!bar.Capture||e.Button!=MouseButtons.Left){
+                    bar.Cursor=AtCorner(e.Location)?Cursors.SizeNWSE:Cursors.SizeAll;return;
+                }
+                var delta=Cursor.Position-(Size)start;
+                if(!resizing){win.Location=bounds.Location+(Size)delta;return;}
+                var area=Screen.FromControl(win).WorkingArea;
+                int change=Math.Abs(delta.X)>Math.Abs(delta.Y)?delta.X:(int)Math.Round(delta.Y*9.0/16);
+                int max=Math.Min(MaxWidth(area),Math.Min(area.Right-bounds.Left,(area.Bottom-bounds.Top-barHeight)*9/16));
+                if(max>=ScalePx(180))win.ClientSize=Fit(Math.Clamp(bounds.Width+change,ScalePx(180),max));
+            };
+            bar.MouseUp+=(_,_)=>bar.Capture=false;
             win.KeyDown+=(_,e)=>{
                 if(e.KeyCode!=Keys.Escape&&e.KeyData!=(Keys.Alt|Keys.P))return;
                 e.Handled=e.SuppressKeyPress=true;

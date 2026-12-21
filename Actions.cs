@@ -20,6 +20,16 @@ internal sealed partial class Browser
         var key=(e.Control?"Ctrl+":"")+(e.Alt?"Alt+":"")+(e.Shift?"Shift+":"")+e.KeyCode;
         var cmd=m.Get("key."+key,Defaults.GetValueOrDefault(key,""));
         if(cmd=="none"){e.Handled=true;e.SuppressKeyPress=true;return;}
+        if(sender!=null&&(sender==shortsPage?.View||sender==shortsSidePage?.View)&&(key=="Escape"||cmd=="pip")){
+            e.Handled=e.SuppressKeyPress=true;
+            BeginInvoke(async()=>{
+                if(sender==shortsPage?.View){ReturnShorts();return;}
+                if(shortsSidePage is not {} feed||sender!=feed.View)return;
+                if(key=="Escape"){Send(new{kind="closeSide"});return;}
+                PromoteShorts();await PopShorts(feed);
+            });
+            return;
+        }
         if(key=="Escape"&&full&&Active.Core?.ContainsFullScreenElement!=true)cmd="full";
         if(cmd.Length==0)return;
         e.Handled=true;e.SuppressKeyPress=true;
@@ -52,7 +62,6 @@ internal sealed partial class Browser
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
-            case "stepShorts":if(shortsSidePage is {} feed)await StepShort(v=="up"?-1:1,feed);return;
             case "shortsTab":PromoteShorts();return;
             case "reloadShorts":if(shortsSidePage!=null){SetShortsSide(false);SetShortsSide(true);LayoutViews();}return;
             case "telegramSide":await TelegramSide();return;

@@ -17,7 +17,10 @@ function layout(){
  const r=$('#stage').getBoundingClientRect()
  const drawer=$('#drawer'),floating=!!panel
  if(floating){
-  drawer.style.maxWidth=Math.max(150,r.width-12)+'px'
+  // Leave room for both margins, the drawer border and the one control below the video.
+  const room=r.height-12-($('#drawer.shortsPane .shortsControls')?.offsetHeight||0)
+  const limit=panel==='shortsSide'?Math.min(r.width-12,2+Math.floor(room*9/16)):Math.max(150,r.width-12)
+  drawer.style.maxWidth=Math.max(2,limit)+'px'
   const anchor=[...document.querySelectorAll('.extBtn')].find(x=>x.dataset.v===extId)
   const bubble=drawer.classList.contains('extBubble')
   const edge=bubble&&anchor?.offsetWidth?anchor.getBoundingClientRect().right+2:r.right
@@ -62,7 +65,7 @@ const translateTarget=()=>select('translator',t('Способ перевода',
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.6')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.7')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function translationSwitch(){
@@ -794,7 +797,7 @@ function drawPanel(reset=false){
  if(panel==='extensionView'){extHeader();return}
  let scroll=reset?0:$('#body').scrollTop
  $('#panelHead').innerHTML=ico(labels()[panel][0])+`<span class="grow">${labels()[panel][1]}</span>`+b('x','dismiss',t('Закрыть','Close'))
- if(panel==='shortsSide')$('#panelHead').innerHTML=shortsIcon()+'<span class="grow cut">YouTube Shorts</span>'+b('rotate-cw','reloadShorts',t('Обновить ленту','Reload feed'))+b('panel-top','shortsTab',t('Открыть во вкладке','Open in a tab'))+b('x','dismiss',t('Закрыть','Close'))
+ if(panel==='shortsSide')$('#panelHead').textContent='YouTube Shorts'
  $('#body').innerHTML=panelHTML();if(panel==='menu')clock();if(panel==='aya')syncChat(true);$('#body').scrollTop=scroll
 }
 let railClick=false,menuExit
@@ -817,7 +820,7 @@ function show(next){
  if(panel==='sources'){
   sourceIndex='0';exportsInfo=null;fileStatus=migrationText='';wizardBusy=awaitingOpera=false;delete dialog.sources
  }
- $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':['appearance','settings'].includes(panel)?'settingsDrawer':panel==='shortsSide'?'telegramPane shortsPane':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':' extBubble'):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
+ $('#drawer').hidden=!panel;$('#drawer').className=panel==='menu'?'menuDrawer':['appearance','settings'].includes(panel)?'settingsDrawer':panel==='shortsSide'?'shortsPane':panel==='telegramSide'?'telegramPane':panel==='spotify'?'playerPane':panel==='aya'?'chatDrawer':panel==='extensionView'?'extPane'+(extMode==='options'?' extWide':' extBubble'):panel==='reader'?'wide':panel==='sources'?'migrateDrawer':''
  $('#drawer').classList.toggle('leftDrawer',panel==='spaces'||(railClick||panel==='telegramSide'||panel==='shortsSide')&&!on('right'))
  if(panel){
   restorePaneSize()
@@ -845,7 +848,6 @@ function run(cmd,v=''){
  switch(cmd){
  case 'dismiss':dismissPanel();return
  case 'toggleShortsAuto':post('pref',on('autoShorts')?'0':'1','autoShorts');return
- case 'stepShorts':case 'shortsTab':case 'reloadShorts':post(cmd,v);return
  case 'wallSeason':gallerySeason=v;drawPanel();return
  case 'scene':if(v==='auto')gallerySeason='';post('pref',v,'wallMode');return
  case 'openExt':case 'openOptions':openExtension(v,cmd==='openOptions');return
@@ -900,6 +902,9 @@ document.addEventListener('click',e=>{
  else run(el.dataset.cmd,el.dataset.v)
 })
 document.addEventListener('contextmenu',e=>{
+ if(panel==='shortsSide'&&e.target.closest('#rail [data-panel=shortsSide],.shortsControls')){
+  e.preventDefault();post('shortsTab');return
+ }
  const ext=e.target.closest('.extBtn')
  if(ext){e.preventDefault();manageExtension(ext.dataset.v);return}
  let tab=e.target.closest('.tab')

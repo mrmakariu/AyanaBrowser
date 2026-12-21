@@ -20,7 +20,12 @@ internal sealed partial class Browser
             var bytes=Encoding.UTF8.GetBytes("""
                 <!doctype html><meta charset="utf-8"><title>Shorts fixture</title>
                 <style>body{margin:0}video{display:block;width:100%;height:100vh;background:#160e12}</style>
-                <ytd-shorts><video muted autoplay playsinline></video>
+                <ytd-shorts>
+                  <ytd-reel-video-renderer is-active style="display:block;transform:translateX(12px);overflow:hidden;width:86%;height:88vh">
+                    <video muted autoplay playsinline></video>
+                  </ytd-reel-video-renderer>
+                  <ytd-reel-video-renderer style="display:block;height:90vh;background:red">Next reel</ytd-reel-video-renderer>
+                  <div style="position:fixed;inset:0;z-index:2147483647;background:#f24">YouTube controls</div>
                   <div id="navigation-button-up"><button onclick="move(-1)">↑</button></div>
                   <div id="navigation-button-down"><button onclick="move(1)">↓</button></div>
                 </ytd-shorts>
@@ -43,6 +48,16 @@ internal sealed partial class Browser
             e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
         };
     }
+    const string OnlyShort="""
+        (()=>{
+            const video=document.querySelector('video[data-ayana-short]:popover-open')
+            if(!video||video.controls||getComputedStyle(video).objectFit!=='contain')return false
+            const box=video.getBoundingClientRect()
+            return !box.x&&!box.y&&box.width===innerWidth&&box.height===innerHeight&&
+                [[2,2],[innerWidth/2,innerHeight/2],[innerWidth-3,innerHeight-3]].every(([x,y])=>document.elementFromPoint(x,y)===video)
+        })()
+        """;
+    static bool Portrait(Size video)=>Math.Abs(video.Width*16-video.Height*9)<=24;
     async Task TestLiveShorts(){
         var shell=ui.CoreWebView2;
         await shell.ExecuteScriptAsync("document.querySelector('#rail [data-panel=shortsSide]').click()");
@@ -66,10 +81,11 @@ internal sealed partial class Browser
                   """);
                 Program.Report("YouTube status "+status);
                 if(i==32&&IsShorts(page.Url)&&status.Contains("\"state\":0"))
-                    await shell.ExecuteScriptAsync("$('#body [data-v=down]').click()");
+                    await StepShort(1,page);
             }
         }
         Check(page.View!.Visible&&page.Error==""&&IsShorts(page.Url)&&await site.ExecuteScriptAsync("!!("+visible+")")=="true","Live Shorts feed loads in the sidebar");
+        Check(await site.ExecuteScriptAsync(OnlyShort)=="true","Live video fills the sidebar with no YouTube overlays");
         await shell.ExecuteScriptAsync("document.querySelector('#body [data-pref=autoShorts]').click()");
         await Until(()=>m.On("autoShorts"));await Task.Delay(900);
         var url=page.Url;
@@ -83,6 +99,7 @@ internal sealed partial class Browser
             playing=await site.ExecuteScriptAsync("(()=>{const v="+visible+";return !!v&&!v.paused&&v.currentTime>0})()")=="true";
         }
         Check(playing,"Next visible Short starts playing");
+        Check(await site.ExecuteScriptAsync(OnlyShort)=="true","The next live Short also fills the video area");
         await shell.ExecuteScriptAsync("show()");
         await Until(()=>shortsSidePage==null);
     }
@@ -99,21 +116,29 @@ internal sealed partial class Browser
             !CanSleep(page)&&miniPage==page,"Shorts popout reuses a live video in a floating window");
         Check(await ui.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.shortsAway [data-cmd=returnVideo]')")=="true","Return to Shorts from the original tab");
         var win=shortsWindow!;
-        ((Button)win.Controls.Find("next",true)[0]).PerformClick();await Task.Delay(500);
-        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts next button");
+        Check(win.FormBorderStyle==FormBorderStyle.None&&shortsAutoBox is {Visible:true}&&win.Controls.Count==2&&
+            shortsAutoBox.Parent!.Controls.Count==1&&page.View!.Top==0&&page.View.Bottom==shortsAutoBox.Parent.Top&&
+            page.View.Width==win.ClientSize.Width&&Portrait(page.View.Size),"Borderless 9:16 popout with a single switch");
+        Check(await site.ExecuteScriptAsync(OnlyShort)=="true","Popout video covers the feed and page controls");
+        Check(await site.ExecuteScriptAsync("v.click();v.paused")=="true","Click the video to pause without bringing back site controls");
+        await site.ExecuteScriptAsync("v.click()");await Task.Delay(240);
+        Check(await site.ExecuteScriptAsync("!v.paused&&"+OnlyShort)=="true","Click the video again to resume");
+        await StepShort(1);await Task.Delay(500);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts next action");
         SelectPage(original);await Task.Delay(350);
         Check(page.View!.Visible&&page.View.Parent==win&&!CanSleep(page)&&await site.ExecuteScriptAsync("!document.hidden")=="true","Shorts stay visible across tab changes");
-        ((Button)win.Controls.Find("previous",true)[0]).PerformClick();await Task.Delay(550);
-        Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts previous button in background");
+        await StepShort(-1);await Task.Delay(550);
+        Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts previous action in background");
         await site.ExecuteScriptAsync("document.body.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}))");
         await Task.Delay(500);
         Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts wheel scrolling");
         await site.ExecuteScriptAsync("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}))");
         await Task.Delay(450);
         Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts keyboard navigation");
-        ((Button)win.Controls.Find("return",true)[0]).PerformClick();await Task.Delay(350);
+        SelectPage(page);await Task.Delay(200);
+        await ui.CoreWebView2.ExecuteScriptAsync("document.querySelector('.shortsAway [data-cmd=returnVideo]').click()");await Task.Delay(350);
         Check(shortsWindow==null&&miniPage==null&&page.View.Parent==this&&page.Core==site&&Active==page&&
-            await site.ExecuteScriptAsync("!document.querySelector('video').paused&&window.index===1")=="true","Return from popout without a reload");
+            await site.ExecuteScriptAsync("!v.paused&&!v.hasAttribute('popover')&&!v.hasAttribute('data-ayana-short')&&window.index===1")=="true","Return from popout without a reload");
         await ToggleMini(page);
         shortsWindow!.Close();await Task.Delay(250);
         Check(page.View.Parent==this&&shortsPage==null&&miniPage==null&&!IsShorts("https://www.youtube.com.fake/shorts/test"),"Closing Shorts window restores the original controller");
@@ -132,6 +157,21 @@ internal sealed partial class Browser
         for(int i=0;i<70&&await site.ExecuteScriptAsync("v.readyState>=2")!="true";i++)await Task.Delay(100);
         Check(Active==prior&&prior.View?.Bounds==before&&m.Tabs.Count==count&&feed.View!.Bounds==sideBox&&overlay.Contains(sideBox)&&sidePage==feed,"Shorts rail opens alongside the current page with no tab or page resize");
         Check(!m.On("autoShorts")&&await shell.ExecuteScriptAsync("!$('#body [data-pref=autoShorts]').checked&&$('#drawer').classList.contains('leftDrawer')")=="true","Auto-scroll defaults off on the rail side");
+        await Task.Delay(200);
+        Check(Portrait(sideBox.Size)&&await shell.ExecuteScriptAsync("""
+            !$('#panelHead').offsetHeight&&!$('#drawer button')&&$('#drawer').querySelectorAll('input').length===1&&
+            $('#shortsSpace').offsetHeight+$('.shortsControls').offsetHeight===$('#drawer').clientHeight
+            """)=="true","Sidebar fits one 9:16 player and only the auto-scroll switch");
+        Check(await site.ExecuteScriptAsync(OnlyShort)=="true","No page chrome or next card at any edge");
+        var initial=sideBox;
+        await shell.ExecuteScriptAsync("$('#drawer').style.width='180px';layout()");
+        await Task.Delay(360);
+        Check(sideBox.Width<initial.Width&&Portrait(sideBox.Size)&&feed.View!.Bounds==sideBox&&await site.ExecuteScriptAsync(OnlyShort)=="true","Resize the sidebar without squeezing the clip");
+        await shell.ExecuteScriptAsync("$('#drawer').style.width='1500px';layout()");
+        await Task.Delay(360);
+        Check(sideBox.Width>initial.Width/2&&Portrait(sideBox.Size)&&overlay.Bottom<=viewport.Bottom&&await shell.ExecuteScriptAsync("$('.shortsControls').getBoundingClientRect().bottom<=innerHeight")=="true","Tall sidebar keeps its switch in view");
+        await shell.ExecuteScriptAsync("restorePaneSize();layout()");
+        await Task.Delay(340);
         await site.ExecuteScriptAsync("mockTime(9.8);finish()");await Task.Delay(420);
         Check(await site.ExecuteScriptAsync("window.index===1")=="true","No automatic advance while disabled");
         await shell.ExecuteScriptAsync("$('#body [data-pref=autoShorts]').click()");
@@ -145,14 +185,32 @@ internal sealed partial class Browser
         await site.ExecuteScriptAsync("v.play();document.body.classList.add('ad-showing')");await Task.Delay(250);
         await site.ExecuteScriptAsync("finish()");await Task.Delay(400);
         Check(await site.ExecuteScriptAsync("document.body.classList.remove('ad-showing');window.index===3")=="true","Ignore ad playback in Shorts");
-        await shell.ExecuteScriptAsync("$('#body [data-v=up]').click()");await Task.Delay(510);
-        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts sidebar previous button");
+        await site.ExecuteScriptAsync("v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true,cancelable:true}))");await Task.Delay(510);
+        Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts sidebar wheel over video");
         using(var screenshot=File.Create(Path.Combine(AppContext.BaseDirectory,"shorts-sidebar.png")))
             await shell.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,screenshot);
-        await shell.ExecuteScriptAsync("$('#panelHead [data-cmd=shortsTab]').click()");
+        using(var screenshot=File.Create(Path.Combine(AppContext.BaseDirectory,"shorts-video.png")))
+            await site.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,screenshot);
+        await site.ExecuteScriptAsync("""
+            (async()=>{
+               const [a,b]=document.querySelectorAll('ytd-reel-video-renderer')
+               const next=document.createElement('video');next.muted=true;next.srcObject=v.srcObject
+               b.append(next);window.nextShort=next
+               a.removeAttribute('is-active');b.setAttribute('is-active','');await next.play()
+            })()
+            """);
+        for(int i=0;i<50&&await site.ExecuteScriptAsync("window.nextShort?.matches(':popover-open')")!="true";i++)await Task.Delay(100);
+        Check(await site.ExecuteScriptAsync("!v.hasAttribute('popover')&&nextShort.matches(':popover-open')&&"+OnlyShort)=="true","Changing the active reel transfers the video layer");
+        await site.ExecuteScriptAsync("""
+            nextShort.parentNode.removeAttribute('is-active');v.parentNode.setAttribute('is-active','');nextShort.pause();nextShort.remove()
+            """);
+        await Task.Delay(280);
+        Check(await site.ExecuteScriptAsync("v.matches(':popover-open')&&"+OnlyShort)=="true","Previous reel can take the layer back");
+        await shell.ExecuteScriptAsync("$('.shortsControls').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
         await Until(()=>shortsSidePage==null&&Active==feed&&sidePage==null);
         await Task.Delay(420);
         Check(m.Tabs.Count==count+1&&feed.Core==site&&feed.View!.Visible&&await shell.ExecuteScriptAsync("!panel&&$('#addressTools [data-cmd=toggleShortsAuto]').getAttribute('aria-pressed')==='true'")=="true","Open sidebar feed as a regular tab with its original controller and preference");
+        Check(await site.ExecuteScriptAsync("!v.hasAttribute('popover')&&!v.hasAttribute('data-ayana-short')&&!v.paused")=="true","Moving to a tab restores the normal feed without interruption");
         await site.ExecuteScriptAsync("finish()");await Task.Delay(470);
         Check(await site.ExecuteScriptAsync("window.index===3")=="true","Auto-scroll works in an ordinary tab");
         SelectPage(prior);await Task.Delay(600);

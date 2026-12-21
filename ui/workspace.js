@@ -6,9 +6,9 @@ function autoShortsButton(){
  return `<button class="ico ${active?'sel':''}" data-cmd="toggleShortsAuto" title="${title}" aria-label="${shortsLabel()}" aria-pressed="${active}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 11 6 5 6-5M6 17l6 5 6-5"/><path d="M9 1v8l7-4z" fill="currentColor" stroke="none"/></svg></button>`
 }
 function shortsPanel(){
- const note=S.shortSideFailed?t('Не удалось открыть Shorts. Обновите ленту или откройте её во вкладке.','Could not load Shorts. Try reloading or opening in a tab.'):t('Открываю Shorts…','Opening Shorts…')
- const arrow=(direction,label)=>`<button class="ico" data-cmd="stepShorts" data-v="${direction}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${direction==='up'?'m5 15 7-7 7 7':'m5 9 7 7 7-7'}"/></svg></button>`
- return `<div id="shortsSpace"><p>${note}</p></div><div class="shortsControls">${toggle('autoShorts',shortsLabel())}${arrow('up',t('Предыдущий ролик','Previous Short'))}${arrow('down',t('Следующий ролик','Next Short'))}</div>`
+ const note=S.shortSideFailed?t('Не удалось открыть Shorts.','Could not open Shorts.')+' '+btn(t('Повторить','Retry'),'reloadShorts'):t('Открываю Shorts…','Opening Shorts…')
+ const hint=t('ПКМ — открыть во вкладке','Right-click to open in a tab')
+ return `<div id="shortsSpace"><p>${note}</p></div><div class="shortsControls" title="${hint}">${toggle('autoShorts',t('Автолистание','Auto-scroll'))}</div>`
 }
 function quickApps(){
  return (on('telegramBtn',true)?`<button data-cmd="telegram" class="${panel==='telegramSide'?'sel':''}" aria-label="Telegram Web" title="Telegram Web">${logo({url:'https://telegram.org'})}</button>`:'')+

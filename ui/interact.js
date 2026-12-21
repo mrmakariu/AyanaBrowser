@@ -58,7 +58,7 @@ function allowResize(id,vertical){
  const direction=()=>vertical||el.classList.contains('leftDrawer')?1:-1
  const key=()=>vertical?'width.vertical':paneKey()
  function size(px){
-  el.style.width=px==null?'':Math.max(vertical?120:270,Math.min(innerWidth*(vertical?.45:.88),Math.round(px)))+'px'
+  el.style.width=px==null?'':Math.max(vertical?120:panel==='shortsSide'?180:270,Math.min(innerWidth*(vertical?.45:.88),Math.round(px)))+'px'
   layout()
  }
  function remember(){

@@ -69,6 +69,7 @@
   lastInput=performance.now();resetAuto()
  }
  function currentShort(video){
+  if(compact&&video!==compact.video)return false
   if(!isFeed()||document.hidden||!video.isConnected||!video.videoWidth||
      !Number.isFinite(video.duration)||video.duration<=0||video.closest('.ad-showing,.ad-interrupting,ytd-ad-slot-renderer'))return false
   const reel=video.closest('ytd-reel-video-renderer,ytm-reel-item-renderer')
@@ -150,20 +151,118 @@
     e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]'))return
   if(performance.now()-lastStep<300||step(e.key==='ArrowDown'?1:-1)){e.preventDefault();e.stopImmediatePropagation()}
  }
+ // Show the actual player above the feed. A manual popover escapes the reel's
+ // transform and clipping without moving the video node or starting a new stream.
+ let compact=null,feedObserver=null,feedFrame=0
+ const reelSelector='ytd-reel-video-renderer,ytm-reel-item-renderer'
+ function activeVideo(){
+  const active=document.querySelector('ytd-reel-video-renderer[is-active],ytm-reel-item-renderer[active]')
+  let best=null,score=0
+  for(const video of videos){
+   if(!ready(video)||video.error)continue
+   const reel=video.closest(reelSelector)
+   if(active&&reel&&active!==reel)continue
+   const rect=(reel||video).getBoundingClientRect()
+   const visible=area(rect)
+   if(!visible&&!(reel&&reel===active))continue
+   const rank=1+(reel&&reel===active?4:0)+(video.paused?0:2)+visible/Math.max(1,innerWidth*innerHeight)
+   if(rank>score){best=video;score=rank}
+  }
+  return best
+ }
+ function releaseVideo(){
+  if(!compact)return
+  const {video,popover,controls}=compact
+  compact=null
+  if(video.matches(':popover-open'))video.hidePopover()
+  video.removeAttribute('data-ayana-short')
+  if(popover===null)video.removeAttribute('popover')
+  else video.setAttribute('popover',popover)
+  if(controls)video.controls=true
+ }
+ function displayShort(){
+  feedFrame=0
+  if(!feedStyle)return
+  const video=feedPage()?activeVideo():null
+  if(!video){releaseVideo();return}
+  if(video!==compact?.video){
+   releaseVideo()
+   compact={video,popover:video.getAttribute('popover'),controls:video.controls}
+   video.setAttribute('data-ayana-short','')
+   video.setAttribute('popover','manual')
+  }
+  if(video.controls)video.controls=false
+  if(!video.matches(':popover-open')){
+   try{video.showPopover()}catch{releaseVideo()}
+  }
+ }
+ function updateShort(){
+  if(feedStyle&&!feedFrame)feedFrame=requestAnimationFrame(displayShort)
+ }
+ function clickShort(e){
+  if(e.target!==compact?.video||e.button!==0)return
+  e.stopImmediatePropagation()
+  e.preventDefault()
+  const v=compact.video
+  if(e.type==='dblclick'){
+   if(e.isTrusted)window.open('https://ayana.invalid/shorts-popout','_blank')
+  }else if(v.paused)v.play().catch(()=>{})
+  else v.pause()
+ }
+ function compactEvents(enable){
+  const listen=enable?'addEventListener':'removeEventListener'
+  for(const name of ['playing','loadeddata','emptied','error','yt-navigate-finish'])document[listen](name,updateShort,true)
+  for(const name of ['click','dblclick'])window[listen](name,clickShort,true)
+  window[listen]('resize',updateShort,true)
+  window[listen]('scrollend',updateShort,true)
+  window[listen]('wheel',wheel,{capture:true,passive:false})
+  window[listen]('keydown',arrows,true)
+ }
  function shorts(enable,side=false){
   if(!enable){
-   window.removeEventListener('wheel',wheel,true);window.removeEventListener('keydown',arrows,true)
+   compactEvents(false)
+   feedObserver?.disconnect();feedObserver=null
+   cancelAnimationFrame(feedFrame);feedFrame=0
+   releaseVideo()
    feedStyle?.remove();feedStyle=null;refresh();return true
   }
   if(!feedPage())return false
-  if(feedStyle)return true
+  if(feedStyle){updateShort();return true}
   if(!side&&probe()<=0)return false
   candidate=null
   feedStyle=document.createElement('style')
-  feedStyle.textContent='ytd-app #masthead-container,ytd-mini-guide-renderer,ytd-app #guide,ytm-mobile-topbar-renderer{display:none!important}ytd-app #page-manager{margin:0!important;padding:0!important}ytd-shorts{height:100vh!important;max-height:100vh!important}ytd-shorts #shorts-container{height:100%!important}ytd-shorts #navigation-button-up,ytd-shorts #navigation-button-down{display:none!important}'
+  feedStyle.textContent=`
+   html,body{scrollbar-width:none!important}
+   ytd-shorts:has(ytd-reel-video-renderer[is-active]) ytd-reel-video-renderer:not([is-active]),
+   ytm-shorts:has(ytm-reel-item-renderer[active]) ytm-reel-item-renderer:not([active]){visibility:hidden!important}
+   ytd-app #masthead-container,ytd-mini-guide-renderer,ytd-app #guide,ytm-mobile-topbar-renderer,
+   ytd-shorts #navigation-button-up,ytd-shorts #navigation-button-down{display:none!important}
+   ytd-app #page-manager{margin:0!important;padding:0!important}
+   ytd-shorts,ytd-shorts #shorts-container{height:100vh!important;max-height:100vh!important}
+   video[data-ayana-short]:popover-open{
+    position:fixed!important;inset:0!important;display:block!important;box-sizing:border-box!important;
+    width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;
+    min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;
+    border:0!important;border-radius:0!important;transform:none!important;transition:none!important;
+    object-fit:contain!important;object-position:center!important;background:black!important;
+    visibility:visible!important;opacity:1!important;pointer-events:auto!important;cursor:pointer!important
+   }
+   video[data-ayana-short]::backdrop{background:black!important}
+  `
   document.documentElement.append(feedStyle)
-  window.addEventListener('wheel',wheel,{capture:true,passive:false});window.addEventListener('keydown',arrows,true)
-  refresh();return true
+  hide()
+  compactEvents(true)
+  feedObserver=new MutationObserver(records=>{
+   for(const r of records){
+    if(r.type==='attributes'||compact&&!compact.video.isConnected){updateShort();return}
+    for(const node of r.addedNodes){
+     if(node.nodeType===1&&(node.matches('video')||node.querySelector('video'))){updateShort();return}
+    }
+   }
+  })
+  feedObserver.observe(document.documentElement,{subtree:true,childList:true,attributeFilter:['is-active','active','controls']})
+  displayShort()
+  return true
  }
  Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,autoShorts,status:()=>result})})
  if(!document.pictureInPictureEnabled||!window.HTMLVideoElement?.prototype.requestPictureInPicture)return
@@ -220,7 +319,7 @@
  }
  function update(){
   frame=0
-  if(document.hidden||document.fullscreenElement||!videos.length){hide();return}
+  if(feedStyle||document.hidden||document.fullscreenElement||!videos.length){hide();return}
   let video=null,rect,rank=0
   for(const v of videos){
    if(!usable(v))continue
@@ -243,7 +342,7 @@
   clearTimeout(fade);fade=setTimeout(hide,2000)
  }
  window.addEventListener('pointermove',e=>{
-  if(e.target===host||!e.isTrusted||e.pointerType==='touch'||(!videos.length&&!host))return
+  if(feedStyle||e.target===host||!e.isTrusted||e.pointerType==='touch'||(!videos.length&&!host))return
   x=e.clientX;y=e.clientY
   if(!frame)frame=requestAnimationFrame(update)
  },{capture:true,passive:true})
