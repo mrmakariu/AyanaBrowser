@@ -47,6 +47,27 @@ internal sealed partial class Browser
                     "Content-Length: 19\r\nContent-Disposition: attachment; filename=\"ayana-sample.txt\"\r\nContent-Type: application/octet-stream");
                 return;
             }
+            if(e.Request.Uri==FixtureUrl+"hold"){
+                var media=Encoding.UTF8.GetBytes("""
+                    <!doctype html><title>Loaded in background</title>
+                    <video id="clip" muted playsinline></video>
+                    <audio id="audio"></audio>
+                    <iframe src="https://embedded.ayana.invalid/sample"></iframe>
+                    <script>
+                    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+                    setInterval(()=>ctx.fillRect(0,0,100,100),45)
+                    clip.srcObject=canvas.captureStream(20)
+                    clip.play().then(()=>window.resumed=true)
+                    window.sound=new AudioContext()
+                    sound.resume()
+                    const output=sound.createMediaStreamDestination()
+                    sound.createOscillator().connect(output)
+                    audio.srcObject=output.stream
+                    audio.play().then(()=>window.audioStarted=true)
+                    </script>
+                    """);
+                e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(media),200,"OK","Content-Type: text/html; charset=utf-8");return;
+            }
             var content=Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Ayana web test</title><article style='height:700px'>Local page "+new Uri(e.Request.Uri).AbsolutePath+"</article><script>localStorage.setItem('test','session');document.cookie='ayana=1;SameSite=Strict;Secure'</script>");
             e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(content),200,"OK","Content-Type: text/html; charset=utf-8");
         };
@@ -180,6 +201,9 @@ internal sealed partial class Browser
             Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
             await Task.Delay(950);
             var core=ui.CoreWebView2;
+            if(Environment.GetEnvironmentVariable("AYANA_FOCUS_TEST")=="1"){
+                await TestHeldTab();await TestWorkspace();Program.Report("DONE FOCUS");return;
+            }
             if(Environment.GetEnvironmentVariable("AYANA_ART_TEST")=="1"){
                 await CheckYear(true);Program.Report("DONE ART");return;
             }
@@ -212,7 +236,7 @@ internal sealed partial class Browser
             await Until(()=>!m.On("vertical"));
             await Task.Delay(200);
             await Sample("home");
-            await TestSeries();await CheckFailures();
+            await TestSeries();await TestHeldTab();await CheckFailures();
             Check(Addresses.Resolve("example.org","")=="https://example.org/"&&Addresses.Resolve("два слова","").Contains("%20")&&!Addresses.Http("javascript:alert(1)")&&!Addresses.Http("file:///C:/"),"URL routing");
             Check(Block("ads.doubleclick.net")&&!Block("notdoubleclick.net"),"filter boundaries");
             var list=Transfer.Html("<a href='https://example.org/'>A &amp; B</a><a href='javascript:alert(1)'>X</a>");

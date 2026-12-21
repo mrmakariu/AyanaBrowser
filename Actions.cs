@@ -51,16 +51,8 @@ internal sealed partial class Browser
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
-            case "telegramSide":{
-                var app=m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url)&&x.Space==m.Space);
-                if(app==Active||app!=null&&app==Other){Send(new{kind="closeSide"});return;}
-                if(app==null){app=new Page{Url="https://web.telegram.org/a/",Space=m.Space};m.Tabs.Add(app);Dirty();}
-                sidePage=app;State();LayoutViews();await LoadPage(app,false);return;
-            }
-            case "telegram":
-                var telegram=m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url));
-                if(telegram==null)New("https://web.telegram.org/a/");else SelectPage(telegram);
-                return;
+            case "telegramSide":await TelegramSide();return;
+            case "telegram":OpenTelegram();return;
             case "previewOff":HideTabCard();return;
             case "preview":
             case "layout":
@@ -69,7 +61,10 @@ internal sealed partial class Browser
                 overlay=j.TryGetProperty("dx",out _)?new Rectangle(Px("dx")+ui.Left,Px("dy")+ui.Top,Px("dw"),Px("dh")):Rectangle.Empty;
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
                 sideBox=j.TryGetProperty("sx",out _)?new Rectangle(Px("sx")+ui.Left,Px("sy")+ui.Top,Px("sw"),Px("sh")):Rectangle.Empty;
-                if(sideBox.Width<=0)sidePage=null;
+                if(sideBox.Width<=0){
+                    sidePage=null;
+                    if(!KeepTelegram)StopTelegram();
+                }
                 musicBox=j.TryGetProperty("mx",out _)?new Rectangle(Px("mx")+ui.Left,Px("my")+ui.Top,Px("mw"),Px("mh")):Rectangle.Empty;
                 viewport=new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h"));LayoutViews();return;
             case "extView":await OpenExtensionView(v,k=="options");return;
@@ -90,6 +85,7 @@ internal sealed partial class Browser
             case "todo":m.Todos=j.GetProperty("v").Deserialize<List<Todo>>(Program.Json)??[];Dirty();return;
             case "pref":
                 m.Prefs[k]=v;
+                if(k=="backgroundTelegram"&&!KeepTelegram&&sidePage!=telegramPage)StopTelegram();
                 if(k=="telegramAlerts"&&!m.On(k,true))CloseNotices();
                 if(k=="tabPreview"&&!m.On(k,true))ResetPreviews();
                 if(k is "shield" or "hideAds")UpdateShield();
@@ -162,7 +158,7 @@ internal sealed partial class Browser
             case "focus":ui.Focus();Send(new{kind="focus"});return;
             case "new":New();return;
             case "background":
-                if(v==""||Addresses.Http(v))New(v,background:true);
+                if(v==""||Addresses.Http(v))New(v,background:true,middle:true);
                 return;
             case "home":Navigate("");return;
             case "clearSearch":m.Searches.Clear();break;
@@ -190,7 +186,7 @@ internal sealed partial class Browser
                 var pages=m.Tabs.Where(x=>x.Space==m.Space).ToList();
                 SelectPage(pages[(pages.IndexOf(a)+(cmd=="next"?1:-1)+pages.Count)%pages.Count]);return;
             case "duplicate":New(t.Url);return;
-            case "mute":t.Muted=!t.Muted;if(t.Core!=null)t.Core.IsMuted=t.Muted;break;
+            case "mute":t.Muted=!t.Muted;if(t.Core!=null)t.Core.IsMuted=t.MediaHeld||t.Muted;break;
             case "pin":t.Pin=!t.Pin;SetMemory(t,CanSleep(t));break;
             case "sleep":if(CanSleep(t))await SleepPage(t);else Toast(T("Вкладка используется или защищена","Tab in use or protected"),3);break;
             case "hibernate":Hibernate(true);return;
@@ -313,7 +309,7 @@ internal sealed partial class Browser
         State(true);Dirty();
     }
     async Task Clear(bool exiting){
-        StopMusic();CloseNotices();
+        StopMusic();StopTelegram();CloseNotices();
         foreach(var t in m.Tabs)t.Drop();
         translations.Clear();m.History.Clear();m.Searches.Clear();m.Closed.Clear();m.Visits=m.Blocked=0;m.Tabs=[new Page{Space=m.Space}];m.Active=m.Tabs[0].Id;split="";
         var p=await Profile();

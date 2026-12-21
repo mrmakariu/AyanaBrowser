@@ -222,19 +222,18 @@ internal sealed partial class Browser
         foreach(var type in new[]{"mousePressed","mouseReleased"})
             await page.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=25,y=19,button="middle",clickCount=1,buttons=type=="mousePressed"?4:0}));
         await Until(()=>m.Tabs.Count>count,4000);
-        Check(m.Tabs[pos].View==null&&Active==first,"Deferred tab stays unloaded next to opener");
-        await LoadPage(m.Tabs[pos],false);
-        await Until(()=>m.Tabs[pos].Core!=null&&!m.Tabs[pos].Busy);
+        await Until(()=>m.Tabs[pos].Core!=null&&!m.Tabs[pos].Busy&&m.Tabs[pos].Title=="Ayana web test",20000);
+        Check(m.Tabs[pos].MediaHeld&&m.Tabs[pos].Core!.IsMuted&&Active==first,"Middle-click page loads automatically next to opener with playback held");
         var added=m.Tabs[pos];
         Check(m.Tabs.Count==count+1&&Active==first&&first.View!.Visible&&!added.View!.Visible&&added.Url==FixtureUrl+"middle"&&added.Title=="Ayana web test","A real middle click opens exactly one loaded web tab in the background");
         await ShowTabCard(added.Id,new Rectangle(100,0,180,40),false);
         await Until(()=>tabCard.Picture!=null,3000);
-        Check(tabCard.Picture!=null&&Active==first&&!added.View!.Visible,"Preview for a never-selected background tab preserves focus");
+        Check(tabCard.Picture!=null&&Active==first&&added.MediaHeld&&added.Core!.IsMuted&&!added.View!.Visible,"Preview for a never-selected background tab preserves focus");
         HideTabCard();Remove(added);
         await page.ExecuteScriptAsync("document.getElementById('middleTest').remove()");
         await ui.CoreWebView2.ExecuteScriptAsync("(()=>{const el=document.createElement('div');el.innerHTML=tile({url:'https://test.ayana.invalid/speed',title:'Test'},false);document.body.append(el);el.firstChild.dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true}));el.remove()})()");
-        await Until(()=>m.Tabs.Count==count+1&&m.Tabs[pos].View==null);
-        Check(Active==first&&m.Tabs[pos].Url==FixtureUrl+"speed","Middle button on a Speed Dial tile preserves selection");
+        await Until(()=>m.Tabs.Count==count+1&&m.Tabs[pos].Core!=null&&!m.Tabs[pos].Busy&&m.Tabs[pos].Title=="Ayana web test",20000);
+        Check(Active==first&&m.Tabs[pos].Url==FixtureUrl+"speed"&&m.Tabs[pos].MediaHeld&&m.Tabs[pos].Core!.IsMuted,"Middle button on a Speed Dial tile preloads the page without playback or a focus change");
         Remove(m.Tabs[pos]);
     }
     async Task TestTabCard(){

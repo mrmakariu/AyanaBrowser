@@ -26,8 +26,8 @@ internal sealed record ReleaseInfo(string Version,long Size,string Sha256,string
 internal static class Versions
 {
     internal const string PublicKey="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtIYaJsGx2JmRFUh9rVbD4UP3dYhna53HQx+5R6RJD6nfBmA66jIlhl823cb7yxfZRuXUPQpoqWHOl3AFJNM2OQ==";
-    const string Feed="https://raw.githubusercontent.com/mrmakariu/AyanaBrowser/downloads/";
-    static readonly HttpClient http=new(new HttpClientHandler{UseCookies=false,AllowAutoRedirect=false}){
+    const string Feed="https://github.com/mrmakariu/AyanaBrowser/releases/";
+    static readonly HttpClient http=new(new HttpClientHandler{UseCookies=false,AllowAutoRedirect=true,MaxAutomaticRedirections=5}){
         Timeout=TimeSpan.FromMinutes(4),MaxResponseContentBufferSize=16384
     };
     internal static readonly Version Current=new(typeof(Program).Assembly.GetName().Version!.ToString(3));
@@ -38,7 +38,7 @@ internal static class Versions
     internal static async Task<ReleaseInfo> Get(CancellationToken cancel){
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(18));
-        var data=await http.GetStringAsync(Feed+"update.json?check="+DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,timeout.Token);
+        var data=await http.GetStringAsync(Feed+"latest/download/update.json?check="+DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,timeout.Token);
         return Parse(data);
     }
     internal static async Task<Version> Check()=>(await Get(CancellationToken.None)).Number;
@@ -48,7 +48,7 @@ internal static class Versions
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromMinutes(6));
         var token=timeout.Token;
-        using var result=await http.GetAsync(Feed+"AyanaBrowser.exe?v="+info.Version,HttpCompletionOption.ResponseHeadersRead,token);
+        using var result=await http.GetAsync(Feed+"download/v"+info.Version+"/AyanaBrowser.exe",HttpCompletionOption.ResponseHeadersRead,token);
         result.EnsureSuccessStatusCode();
         if(result.Content.Headers.ContentLength is long length&&length!=info.Size)throw new InvalidDataException("Size mismatch");
         using var input=await result.Content.ReadAsStreamAsync(token);

@@ -37,6 +37,43 @@ internal sealed partial class Browser
         childWindow.Close();Remove(other);await Task.Delay(300);
     }
 
+    async Task TestHeldTab(){
+        var home=Active;
+        New(FixtureUrl+"source");
+        var source=Active;
+        await Until(()=>source.Core!=null&&!source.Busy&&source.Title=="Ayana web test");
+        int count=m.Tabs.Count;
+        var origin=source.Core!;
+        await origin.ExecuteScriptAsync("document.body.innerHTML='<a href=/hold style=position:fixed;inset:0>Open</a>'");
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await origin.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",System.Text.Json.JsonSerializer.Serialize(new{type,x=32,y=30,button="middle",clickCount=1,buttons=type=="mousePressed"?4:0}));
+        await Until(()=>m.Tabs.Count==count+1);
+        var page=m.Tabs[m.Tabs.IndexOf(source)+1];
+        await Until(()=>page.Title=="Loaded in background"&&page.Core!=null&&!page.Busy&&page.Frames.Count==1,22000);
+        var c=page.Core!;var embedded=page.Frames.Single();
+        await Task.Delay(350);
+        Check(Active==source&&page.MediaHeld&&c.IsMuted&&!page.Muted&&!page.View!.Visible,"Middle click preloads the adjacent tab, obtains its title and keeps focus");
+        Check(await c.ExecuteScriptAsync("clip.paused&&audio.paused&&!window.resumed&&!window.audioStarted&&sound.state==='suspended'")=="true"&&
+            await VideoEval(c,embedded,"document.querySelector('video').paused")=="true","No audio, Web Audio or video playback before selection, including embedded frames");
+        SelectPage(page);
+        for(int i=0;i<55&&await c.ExecuteScriptAsync("!!(window.resumed&&window.audioStarted)")!="true";i++)await Task.Delay(100);
+        Check(page.Core==c&&!page.MediaHeld&&!c.IsMuted&&await c.ExecuteScriptAsync("!!(window.resumed&&window.audioStarted&&!clip.paused&&!audio.paused)")=="true","First selection resumes requested media without reloading");
+        Check(await VideoEval(c,embedded,"!document.querySelector('video').paused")=="true","Embedded autoplay resumes on first selection");
+        await c.ExecuteScriptAsync("clip.pause();audio.pause();sound.close()");
+        SelectPage(source);SelectPage(page);
+        Check(await c.ExecuteScriptAsync("clip.paused&&audio.paused")=="true","Further switches respect manual pause");
+        Remove(page);SelectPage(home);
+        source.Icon="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        await Task.Delay(400);await SleepPage(source);await Until(()=>source.Asleep);State(true);await Task.Delay(250);
+        Check(await ui.CoreWebView2.ExecuteScriptAsync($"document.querySelector('.tab[data-id=\"{source.Id}\"] .fav img')?.getAttribute('src')==='{source.IconPath}'")=="true","Sleeping tab keeps its website icon");
+        Remove(source);
+        await ui.CoreWebView2.ExecuteScriptAsync("post('background','https://test.ayana.invalid/hold')");
+        await Until(()=>m.Tabs.Any(t=>t.MediaHeld&&!t.Busy&&t.Core!=null));
+        var quick=m.Tabs.First(t=>t.MediaHeld);
+        await Command("mute",quick.Id);SelectPage(quick);
+        Check(quick.Muted&&quick.Core!.IsMuted&&!quick.MediaHeld,"Middle-click on shortcuts honors explicit mute after activation");
+        SelectPage(home);Remove(quick);
+    }
     async Task TestLoginPrompt(){
         var site=Active.Core!;
         Check(site.Settings.IsPasswordAutosaveEnabled&&site.Settings.IsGeneralAutofillEnabled,"Native autofill and password prompts enabled");

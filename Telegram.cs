@@ -44,6 +44,54 @@ internal sealed partial class Browser
 {
     readonly List<TelegramBanner> notices=[];
     static bool IsTelegram(string? url)=>SecureHost(url,"web.telegram.org");
+    const string TelegramHome="https://web.telegram.org/a/";
+    Page? telegramPage;
+    bool KeepTelegram=>!guest&&m.On("backgroundTelegram",true);
+    void StopTelegram(){
+        var old=telegramPage;telegramPage=null;
+        if(old==null)return;
+        if(sidePage==old){sidePage=null;Send(new{kind="closeSide"});}
+        old.Drop();
+    }
+    void LayoutTelegram(){
+        if(telegramPage?.View is not {} view)return;
+        bool visible=sidePage==telegramPage&&sideBox.Width>0&&sideBox.Height>0&&telegramPage.Error=="";
+        if(visible){
+            if(view.Bounds!=sideBox)view.Bounds=sideBox;
+            if(!view.Visible)view.BringToFront();
+        }
+        if(view.Visible!=visible)view.Visible=visible;
+    }
+    async Task TelegramSide(){
+        var page=telegramPage??m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url)&&x.Space==m.Space);
+        if(page==Active||page!=null&&page==Other){Send(new{kind="closeSide"});return;}
+        if(page==null)page=telegramPage=new Page{Url=TelegramHome,Space=m.Space};
+        if(page.Error!=""&&!page.Busy){page.Drop();page.Error="";}
+        sidePage=page;page.Space=m.Space;
+        LayoutViews();await LoadPage(page,false);
+    }
+    void OpenTelegram(Page? requested=null){
+        var page=requested??telegramPage??m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url));
+        if(page==null){New(TelegramHome);return;}
+        if(page==sidePage){sidePage=null;Send(new{kind="closeSide"});}
+        if(page==telegramPage){
+            telegramPage=null;
+            page.Space=m.Space;
+            if(page.View!=null)page.View.Visible=false;
+            m.Tabs.Add(page);
+        }
+        SelectPage(page);
+    }
+    void ParkTelegram(Page page){
+        if(telegramPage!=null&&telegramPage!=page)StopTelegram();
+        telegramPage=page;
+        exiting.Remove(page);SetMemory(page,false);
+        page.Pin=false;page.Group="";
+        if(page.View is {} view){
+            if(page.Sleeping){page.Core?.Resume();page.Sleeping=false;}
+            view.Visible=false;view.Region=null;view.Tag=null;
+        }
+    }
     void CloseNotices(){
         foreach(var n in notices.ToArray())n.Close();
     }
@@ -58,12 +106,10 @@ internal sealed partial class Browser
     }
     void ActivateTelegram(Page page,CoreWebView2 source,Action report){
         if(!IsLive||closing)return;
-        var target=m.Tabs.FirstOrDefault(x=>x==page&&x.Core==source&&IsTelegram(x.Url))
-            ??m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url));
+        var target=page.Core==source&&IsTelegram(page.Url)&&(page==telegramPage||m.Tabs.Contains(page))?page:null;
         if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
         Show();Activate();
-        if(target!=null)SelectPage(target);
-        else New("https://web.telegram.org/a/");
+        OpenTelegram(target);
         report();
     }
     static void NotificationCall(Action action){

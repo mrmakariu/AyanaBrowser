@@ -8,7 +8,12 @@
 .songBox .line strong{display:flex;gap:6px;align-items:center;font-size:15px}
 .songBox .line small{color:#bbd7c8;letter-spacing:1.6px;font-size:9px}
 .songBox .line .ico{color:#d8f8e3}
-#song{padding:18px 0 15px;text-align:center}
+.track{display:flex;align-items:center;gap:15px;margin:12px 0 16px}
+#artwork{flex:none;position:relative;width:clamp(54px,10vh,86px);aspect-ratio:1;border-radius:12px;overflow:hidden;background:linear-gradient(145deg,#347352,#121b1c);box-shadow:0 6px 16px #0005}
+#artwork i{position:absolute;inset:9%;border-radius:50%;background:radial-gradient(circle,#17251e 5%,#52d288 6% 25%,#101817 26% 32%,transparent 33%),repeating-radial-gradient(circle,#1e2926 0 2px,#111917 3px 4px)}
+#artwork img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#song{min-width:0;flex:1}
+#song .cut{display:block}
 #song strong{font-size:20px;letter-spacing:-.4px}
 #song span{color:#b3cabf;margin-top:3px}
 .transport{display:flex;align-items:center;justify-content:center;gap:18px}

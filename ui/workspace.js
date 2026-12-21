@@ -23,16 +23,17 @@ function workspaceOptions(){
   toggle('shotBtn',t('Кнопка снимка всей страницы','Full page screenshot button'),true)+
   h(t('Разделение экрана','Split view'))+splitOptions()+h('Telegram Web')+
   (S.guest?p(t('В гостевом окне уведомления отключены.','Guest notifications are disabled.')):
+   toggle('backgroundTelegram',t('Оставлять Telegram Web в фоне без вкладки','Keep Telegram Web running without a tab'),true)+
    toggle('telegramAlerts',t('Уведомления на рабочем столе','Desktop notifications'),true)+
    (on('telegramAlerts',true)?toggle('telegramText',t('Показывать имя и текст','Include name and text'),true)+
     toggle('telegramSound',t('Дополнительный звук Windows','Extra Windows sound')):'')+
-   p(t('Разрешите уведомления в Telegram Web и оставьте вкладку открытой. Она не будет выгружаться, пока включены уведомления.','Allow notifications in Telegram Web and keep the tab open. It stays loaded while alerts are enabled.'))+pr('permissions'))
+   p(t('Откройте Telegram Web и разрешите уведомления. В фоновом режиме они приходят даже после закрытия панели или вкладки, пока браузер открыт.','Open Telegram Web and allow notifications. In background mode, notifications continue after closing the panel or tab while the browser is running.'))+pr('permissions'))
 }
 let player={},musicOpen=false,musicTimer=0
 function musicPanel(){
  return `<section class="songBox">
   <div class="line"><strong>${logo({url:'https://spotify.com'})} Spotify</strong><small class="grow">WEB PLAYER</small><button class="ico" data-cmd="musicRetry" title="${t('Перезагрузить','Reload')}">${ico('rotate-cw')}</button></div>
-  <div id="song"></div><div class="transport"></div></section>
+  <div class="track"><div id="artwork" aria-hidden="true"><i></i></div><div id="song"></div></div><div class="transport"></div></section>
   <div class="line playerTools"><button class="soft grow" data-cmd="musicExpand"></button>
    ${b('x','musicOff',t('Остановить и выгрузить плеер','Stop and unload player'))}</div>
   <div id="musicHost" hidden></div><div id="musicSpace" hidden></div>
@@ -46,9 +47,28 @@ function musicPanel(){
   </section>`
 }
 function musicCommand(key,value='',label=''){post('music',value,key,{label})}
+function paintCover(sources){
+ const slot=$('#artwork'),key=JSON.stringify(sources)
+ if(!slot||slot.dataset.sources===key)return
+ slot.dataset.sources=key
+ slot.querySelector('img')?.remove()
+ const img=new Image()
+ img.alt=''
+ img.referrerPolicy='no-referrer'
+ img.decoding='async'
+ let i=0
+ function next(){
+  if(!slot.isConnected||slot.dataset.sources!==key||i>=sources.length)return
+  img.src=sources[i++]
+ }
+ img.onerror=next
+ img.onload=()=>{if(slot.isConnected&&slot.dataset.sources===key)slot.append(img)}
+ next()
+}
 function paintMusic(){
  if(panel!=='spotify'||!$('#song'))return
  const x=player
+ paintCover(x.covers||[])
  const title=x.title||(x.busy?t('Загрузка…','Loading…'):t('Выберите музыку','Choose music'))
  update('#song',`<strong class="cut" title="${esc(title)}">${esc(title)}</strong><span class="cut">${esc(x.artist||(x.playing?t('Сейчас играет','Now playing'):'Spotify Web'))}</span>`)
  const skip=(next)=>`<button class="ico skip" data-cmd="musicStep" data-v="${next?'next':'previous'}" title="${next?t('Следующий трек','Next track'):t('Предыдущий трек','Previous track')}"><svg viewBox="0 0 24 24" fill="currentColor"><path transform="${next?'':'translate(24 0) scale(-1 1)'}" d="M5 5 16 12 5 19z M17 5h2v14h-2z"/></svg></button>`

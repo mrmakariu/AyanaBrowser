@@ -8,8 +8,18 @@ internal sealed partial class Browser
 {
     const string TestList=PlayerHome+"playlist/0123456789ABCDEFGHIJKL";
     const string TelegramFixture="https://web.telegram.org/a/";
+    const string CoverTest="https://i.scdn.co/image/ayana-test";
+    static void CoverRoutes(CoreWebView2 core){
+        core.AddWebResourceRequestedFilter(CoverTest+"*",CoreWebView2WebResourceContext.Image,CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested+=(_,e)=>{
+            if(!e.Request.Uri.StartsWith(CoverTest,StringComparison.Ordinal))return;
+            var content=typeof(Browser).Assembly.GetManifestResourceStream("Assets.thumb-winter-night.webp")!;
+            e.Response=core.Environment.CreateWebResourceResponse(content,200,"OK","Content-Type: image/webp");
+        };
+    }
     static void WorkspaceRoutes(CoreWebView2 core){
         if(!Program.Test)return;
+        CoverRoutes(core);
         foreach(var pattern in new[]{PlayerHome+"*","https://web.telegram.org/*"})
             core.AddWebResourceRequestedFilter(pattern,CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested+=(_,e)=>{
@@ -17,6 +27,7 @@ internal sealed partial class Browser
             if(!PlayerUrl(url)&&!IsTelegram(url))return;
             string html=IsTelegram(url)?"<!doctype html><title>Telegram fixture</title><article>Local test</article>":"""
                 <!doctype html><meta charset="utf-8"><title>Spotify test</title>
+                <div data-testid="now-playing-widget"><img src="https://i.scdn.co/image/ayana-test"></div>
                 <span data-testid="context-item-link">Полярная звезда</span>
                 <span data-testid="context-item-info-artist">Аяна</span>
                 <button data-testid="control-button-skip-back" onclick="window.prev=true"></button>
@@ -62,6 +73,11 @@ internal sealed partial class Browser
         await MusicStatus();await Task.Delay(240);
         Check(await Is("panel==='spotify'&&player.lists.length===2&&!!$('#rail [data-cmd=telegram]')&&!!$('#rail [data-panel=spotify]')")&&
             !musicPage!.View!.Visible&&Active==home,"Spotify Web compact panel, two quick apps and playlist discovery");
+        Check(await Is("$('#artwork img')?.naturalWidth>0&&$('#artwork img').src===player.covers[0]")&&
+            !SpotifyArt("https://i.scdn.co.example.com/art")&&!SpotifyArt("http://i.scdn.co/image/test"),"Spotify cover renders only from approved HTTPS hosts");
+        await musicPage!.Core!.ExecuteScriptAsync("document.querySelector('img').src='https://i.scdn.co/image/ayana-test-next'");
+        await Task.Delay(150);await MusicStatus();await Task.Delay(250);
+        Check(await Is("$('#artwork img')?.src.endsWith('-next')&&$('#artwork img').naturalWidth>0"),"Changing tracks updates the artwork");
         await shell.ExecuteScriptAsync("document.querySelector('[data-cmd=musicPin]').click()");
         await Until(()=>m.Playlists.Count==1);
         Check(m.Playlists[0].Url==TestList&&PlaylistUrl(TestList+"?si=123")==TestList&&PlaylistUrl("https://open.spotify.com.invalid/playlist/0123456789ABCDEFGHIJKL")=="","Playlist pinning and origin validation");
@@ -115,19 +131,25 @@ internal sealed partial class Browser
     }
     async Task TestTelegram(){
         var core=ui.CoreWebView2;
-        var prior=Active;
+        var prior=Active;int before=m.Tabs.Count;
         await core.ExecuteScriptAsync("document.querySelector('#rail [data-cmd=telegram]').click()");
         await Until(()=>sidePage?.Title=="Telegram fixture"&&sidePage.View?.Visible==true);
         Check(prior==Active&&sidePage!.View!.Bounds==sideBox&&overlay.Contains(sideBox),"Telegram rail shortcut opens within overlay and preserves tab");
+        var first=sidePage?.Core;
+        Check(telegramPage==sidePage&&first!=null&&m.Tabs.Count==before,"Telegram side panel has an independent controller and no tab");
         await core.ExecuteScriptAsync("show()");
         await Until(()=>sidePage==null);
+        Check(telegramPage?.Core==first&&!telegramPage!.View!.Visible&&!CanSleep(telegramPage)&&Active==prior,"Telegram stays connected without a tab when the panel closes");
         await core.ExecuteScriptAsync("run('telegram')");
         await Until(()=>Active.Title=="Telegram fixture"&&!Active.Busy);
         var tg=Active;int count=m.Tabs.Count;
         var site=tg.Core!;
+        Check(telegramPage==null&&site==first,"Opening Telegram as a tab reuses the panel session");
         await core.ExecuteScriptAsync("run('telegram')");await Task.Delay(180);
         Check(Active==tg&&m.Tabs.Count==count&&!CanSleep(tg)&&!IsTelegram("https://web.telegram.org.example.com/"),"Telegram shortcut reuses the right tab and protects it from sleeping");
         await site.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Notifications,"https://web.telegram.org",CoreWebView2PermissionState.Allow);
+        Remove(tg);
+        Check(telegramPage==tg&&!m.Tabs.Contains(tg)&&tg.Core==first&&!tg.View!.Visible,"Closing a Telegram tab parks its original WebView");
         await site.ExecuteScriptAsync("window.n=new Notification('Тест',{body:'Сообщение',tag:'test',silent:true});n.onclick=()=>window.activated=true");
         await Until(()=>notices.Count==1,5000);
         Check(notices[0].Controls.OfType<Label>().Any(l=>l.Text=="Сообщение"),"WebView2 notification produces desktop banner");
@@ -141,7 +163,9 @@ internal sealed partial class Browser
         await site.ExecuteScriptAsync("n2.close()");await Until(()=>notices.Count==0,3500);
         m.Prefs.Remove("telegramText");
         await site.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Notifications,"https://web.telegram.org",CoreWebView2PermissionState.Default);
-        Remove(tg);
+        m.Prefs["backgroundTelegram"]="0";Remove(tg);
+        Check(telegramPage==null&&tg.View==null,"Disabling Telegram background mode releases a closed tab");
+        m.Prefs.Remove("backgroundTelegram");
     }
     async Task TestAssistantControls(){
         var core=ui.CoreWebView2;

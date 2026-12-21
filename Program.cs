@@ -177,7 +177,12 @@ internal sealed class Page
     public bool Pin{get;set;}
     public bool Muted{get;set;}
     public double Zoom{get;set;}=1;
-    [JsonIgnore] public bool Sleeping,Suspending;
+    [JsonIgnore] public bool Sleeping,Suspending,MediaHeld;
+    [JsonIgnore] public string? MediaHook;
+    public string? SavedIcon{
+        get=>icon.Length is >0 and <=32768?icon:null;
+        set{if(value is {Length: <=32768}&&value.StartsWith("data:image/png;base64,iVBOR",StringComparison.Ordinal))Icon=value;}
+    }
     public bool Asleep=>Sleeping||View==null && Url!="" && Error=="" && !Busy;
     [JsonIgnore] public readonly HashSet<CoreWebView2Frame> Frames=[];
     [JsonIgnore] public WebView2? View;
@@ -252,6 +257,7 @@ internal sealed class Page
     [JsonIgnore] public CoreWebView2? Core=>View?.CoreWebView2;
     public void Drop(){
         ResetDocument();
+        MediaHook=null;MediaHeld=false;
         Frames.Clear();attachment=DownloadOnly=false;navigationTargets.Clear();previousIcon="";
         var v=View;View=null;v?.Dispose(); LoginForm=Sleeping=Suspending=Busy=Playing=LowMemory=HasSiteDocument=false;NavigationId=0;Icon="";
     }

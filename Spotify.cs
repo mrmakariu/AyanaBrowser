@@ -41,14 +41,17 @@ internal sealed partial class Browser
         if(target.View==null&&!target.Busy)await LoadPage(target,false);
         LayoutMusic();
     }
-    // Read only player labels and links rendered by the official Web Player.
+    // Read only the current track, its artwork and playlist links from the Web Player.
     // No bridge is exposed to it. Never send script text supplied by an outside source.
     const string ReadPlayer="""
         (()=>{
           if(location.origin!=='https://open.spotify.com')return null
           const find=s=>document.querySelector(s), get=s=>find(s)?.textContent?.trim().slice(0,128)||''
-          const name=get('[data-testid="context-item-link"]')||get('[data-testid="now-playing-widget"] a[href*="/track/"]')
-          const artist=get('[data-testid="context-item-info-artist"]')||get('[data-testid="now-playing-widget"] a[href*="/artist/"]')
+          const session=navigator.mediaSession?.metadata
+          const art=find('[data-testid="now-playing-widget"] img[src], [data-testid="cover-art-image"] img[src], img[data-testid="cover-art-image"], [data-testid="now-playing-bar"] img[src]')
+          const covers=[art?.currentSrc,art?.src,...(session?.artwork||[]).map(a=>a.src)].filter(v=>v&&v.length<2048).slice(0,8)
+          const name=get('[data-testid="context-item-link"]')||get('[data-testid="now-playing-widget"] a[href*="/track/"]')||session?.title?.slice(0,128)||''
+          const artist=get('[data-testid="context-item-info-artist"]')||get('[data-testid="now-playing-widget"] a[href*="/artist/"]')||session?.artist?.slice(0,128)||''
           const play=find('[data-testid="control-button-playpause"]')
           const lists=[],seen=new Set()
           for(const a of document.querySelectorAll('a[href*="/playlist/"]')){
@@ -58,10 +61,16 @@ internal sealed partial class Browser
             seen.add(a.href);lists.push({url:a.href,title:label.slice(0,80)})
             if(lists.length>=24)break
           }
-          return {name,artist,ready:!!play&&!play.disabled,lists}
+          return {name,artist,covers,ready:!!play&&!play.disabled,lists}
         })()
         """;
-    record MusicDetails(string Name,string Artist,bool Ready,List<Link> Lists);
+    record MusicDetails(string Name,string Artist,bool Ready,List<Link> Lists,string[] Covers);
+    static bool SpotifyArt(string? address){
+        if(!Uri.TryCreate(address,UriKind.Absolute,out var uri)||!SecureHost(address,uri.IdnHost))return false;
+        string host=uri.IdnHost;
+        return host=="i.scdn.co"||host.EndsWith(".spotifycdn.com",StringComparison.Ordinal)
+            ||host.EndsWith(".scdn.co",StringComparison.Ordinal);
+    }
     async Task MusicStatus(){
         if(readingMusic)return;
         readingMusic=true;
@@ -79,7 +88,7 @@ internal sealed partial class Browser
         if(current!=""&&lists.All(x=>x.Url!=current))lists.Insert(0,new(Short(page!.Title,80),current));
         Send(new{kind="player",loaded=page!=null,playing=page?.Playing==true,ready=data?.Ready==true,
             busy=page?.Busy==true,failed=page?.Error.Length>0,host=page!=null&&MusicSite(page.Url)?new Uri(page.Url).IdnHost:"",
-            title=data is {Name.Length:>0}?data.Name:page?.Playing==true?page.Title:"",artist=data?.Artist??"",lists,pinned=m.Playlists,hint=musicHint});
+            title=data is {Name.Length:>0}?data.Name:page?.Playing==true?page.Title:"",artist=data?.Artist??"",covers=(data?.Covers??[]).Where(SpotifyArt).Distinct().Take(4).ToArray(),lists,pinned=m.Playlists,hint=musicHint});
     }
     static string PlayerButton(string cmd)=>cmd switch{
         "previous"=>"control-button-skip-back","toggle"=>"control-button-playpause","next"=>"control-button-skip-forward",

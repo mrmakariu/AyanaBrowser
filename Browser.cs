@@ -122,6 +122,7 @@ internal sealed partial class Browser:Form
         c.Settings.AreBrowserAcceleratorKeysEnabled=false;c.Settings.IsZoomControlEnabled=false;
         c.Settings.IsNonClientRegionSupportEnabled=true;c.Settings.AreHostObjectsAllowed=false;
         c.Settings.IsPinchZoomEnabled=false;
+        if(Program.Test)CoverRoutes(c);
         c.AddWebResourceRequestedFilter("https://ayana.invalid/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         c.WebResourceRequested+=(_,e)=>{
             var uri=new Uri(e.Request.Uri);
@@ -239,7 +240,7 @@ internal sealed partial class Browser:Form
         if(closing){e.Cancel=true;return;}
         if(!Program.Test&&jobs.Values.Any(j=>j.State==CoreWebView2DownloadState.InProgress)&&!Confirm(T("Прервать скачивание и выйти?","Cancel downloads and exit?"),T("Загрузки ещё идут","Downloads in progress"),T("Выйти","Exit"))){e.Cancel=true;return;}
         closing=true;
-        ResetPreviews();CloseExtensionView();StopMusic();CloseNotices();
+        ResetPreviews();CloseExtensionView();StopMusic();StopTelegram();CloseNotices();
         foreach(var turn in chatRequests.Values.ToArray())turn.Cancel();
         updateStop?.Cancel();suggestStop?.Cancel();
         CancelHandoff();
@@ -279,7 +280,7 @@ internal sealed partial class Browser:Form
     void LayoutViews(){
         if(!IsLive)return;
         var a=Active;var b=Other;
-        PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();
+        PlaceDivider(b!=null);if(divider.Visible)ClipSite(divider);LayoutMusic();LayoutTelegram();
         foreach(var t in m.Tabs){
             if(t.View is not {} v)continue;
             bool side=t==sidePage&&t!=a&&t!=b&&sideBox.Width>0&&sideBox.Height>0;
@@ -295,6 +296,7 @@ internal sealed partial class Browser:Form
                 else if(v.Region!=null){v.Region=null;v.Tag=null;}
                 if(t.Sleeping&&t.Core is {} suspended){suspended.Resume();t.Sleeping=false;}
                 if(exiting.Remove(t)||!v.Visible){v.BringToFront();v.Visible=true;}
+                if(t.MediaHeld)ReleaseMedia(t);
             }else if(v.Visible&&!exiting.ContainsKey(t))_=HideView(t);
             SetMemory(t,t!=a&&t!=b&&CanSleep(t));
         }
@@ -334,7 +336,7 @@ internal sealed partial class Browser:Form
             var v=service;
             service=null;
             v??=await CreateView();
-            if(!IsLive||(t!=musicPage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
+            if(!IsLive||(t!=musicPage&&t!=telegramPage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
             t.View=v;
             v.KeyDown+=KeysDown;v.ZoomFactor=t.Zoom;
             v.GotFocus+=(_,_)=>{if(IsLive&&extensionPopup&&extensionView?.Visible==true&&t.View==v)Panel("");};
@@ -346,11 +348,23 @@ internal sealed partial class Browser:Form
             c.Settings.AreHostObjectsAllowed=false;
             c.Settings.IsPasswordAutosaveEnabled=!guest&&m.On("passwords",true);
             c.Settings.IsGeneralAutofillEnabled=!guest&&m.On("autofill",true);
-            c.IsMuted=t.Muted;
-            c.IsMutedChanged+=(_,_)=>{if(t.View==v){t.Muted=c.IsMuted;Dirty();State();}};
+            c.IsMuted=t.MediaHeld||t.Muted;
+            c.IsMutedChanged+=(_,_)=>{
+                if(t.View!=v)return;
+                if(t.MediaHeld){if(!c.IsMuted)c.IsMuted=true;return;}
+                if(t.Muted!=c.IsMuted){t.Muted=c.IsMuted;Dirty();State();}
+            };
             c.IsDocumentPlayingAudioChanged+=(_,_)=>{if(t.View==v){t.Playing=c.IsDocumentPlayingAudio;SetMemory(t,CanSleep(t));State();}};
             c.NavigationStarting+=(_,e)=>{
                 if(t.View!=v)return;
+                if(t==telegramPage&&!IsTelegram(e.Uri)){
+                    e.Cancel=true;
+                    if(sidePage==t&&e.IsUserInitiated&&Addresses.Http(e.Uri)){
+                        var destination=e.Uri;
+                        BeginInvoke(()=>{if(IsLive&&t==telegramPage){Send(new{kind="closeSide"});New(destination);}});
+                    }
+                    return;
+                }
                 if(t==musicPage&&!MusicSite(e.Uri)){
                     e.Cancel=true;
                     musicHint=T("Войдите на open.spotify.com в обычной вкладке и перезагрузите плеер.","Sign in at open.spotify.com in a tab and reload the player.");
@@ -398,7 +412,7 @@ internal sealed partial class Browser:Form
                     await Task.Delay(320);
                 if(!IsLive||closing||t.View!=v||!t.CompleteNavigation(nav,ok,status,reason))return;
                 t.GoogleBlocked=GoogleChallenge(c.Source,status);
-                if(ok&&t!=musicPage&&Addresses.Http(c.Source)){
+                if(ok&&t!=musicPage&&t!=telegramPage&&Addresses.Http(c.Source)){
                     m.Visits++;
                     t.Title=Short(c.DocumentTitle,180);
                     if(!guest&&!m.On("noHistory")){
@@ -419,7 +433,7 @@ internal sealed partial class Browser:Form
                 if(e.IsUserInitiated&&Addresses.Http(e.Uri)){
                     string url=e.Uri;
                     bool background=e.Name=="ayana-open-in-background";
-                    BeginInvoke(()=>{if(IsLive&&t.View==v)New(url,t.Space,background,t);});
+                    BeginInvoke(()=>{if(IsLive&&t.View==v)New(url,m.Tabs.Contains(t)?t.Space:m.Space,background,m.Tabs.Contains(t)?t:Active,middle:background);});
                 }
             };
             c.WindowCloseRequested+=(_,_)=>BeginInvoke(()=>Remove(t));
@@ -433,6 +447,7 @@ internal sealed partial class Browser:Form
             WebDialogs(c);
             c.DownloadStarting+=(_,e)=>Download(t,c,e);
             await PrepareVideo(t,c);
+            if(t.MediaHeld&&t.View==v)await HoldMedia(t,c);
             try{await c.AddScriptToExecuteOnDocumentCreatedAsync(MiddleLinks);}
             catch(COMException){}
             if(t.View!=v||!IsLive||closing)return;
@@ -480,22 +495,28 @@ internal sealed partial class Browser:Form
           },true)
         })()
         """;
-    void New(string url="",string? space=null,bool background=false,Page? opener=null){
+    void New(string url="",string? space=null,bool background=false,Page? opener=null,bool middle=false){
+        if(!background&&telegramPage is {} tg&&IsTelegram(url)&&(url==tg.Url||new Uri(url).PathAndQuery is "/" or "/a/" or "/k/")){
+            OpenTelegram(tg);return;
+        }
         TabSound(true);
-        var t=new Page{Url=url,Space=space??m.Space};
+        var t=new Page{Url=url,Space=space??m.Space,MediaHeld=background&&middle&&url!=""};
         if(background)m.Tabs.Insert(m.Tabs.IndexOf(opener??Active)+1,t);
         else m.Tabs.Add(t);
         if(!background){SelectPage(t);return;}
         State();Dirty();
-        if(url!=""&&!m.On("lazyTabs",true))_=LoadPage(t,false);
+        if(url!=""&&(middle||!m.On("lazyTabs",true)))_=LoadPage(t,false);
     }
     void Remove(Page t,bool park=false,bool detaching=false){
         HideTabCard();
         if(t==musicPage){StopMusic();return;}
-        if(t==sidePage)sidePage=null;
+        if(t==telegramPage){StopTelegram();return;}
+        if(t==sidePage){sidePage=null;Send(new{kind="closeSide"});}
         if(!m.Tabs.Contains(t))return;
         if(!detaching&&t.Playing&&m.On("backgroundMusic",true)&&PlayerUrl(t.Url)&&musicPage is {Playing:false})StopMusic();
         park=!detaching&&musicPage==null&&t.Core!=null&&PlayerUrl(t.Url)&&(park||t.Playing&&m.On("backgroundMusic",true));
+        bool keepChat=!detaching&&KeepTelegram&&IsTelegram(t.Url)&&t.Core!=null&&t.Error==""&&!t.MediaHeld&&
+            !m.Tabs.Any(o=>o!=t&&IsTelegram(o.Url)&&o.Core!=null)&&telegramPage==null;
         if(!park&&!detaching)TabSound(false);
         int i=m.Tabs.IndexOf(t);
         if(!park&&!detaching&&Addresses.Http(t.Url)){m.Closed.Insert(0,new(t.Title,t.Url));m.Closed=m.Closed.Take(35).ToList();}
@@ -503,7 +524,8 @@ internal sealed partial class Browser:Form
         if(split==t.Id)split="";
         if(t==miniPage)SetMini(null);
         ForgetPreview(t);
-        if(park){
+        if(keepChat)ParkTelegram(t);
+        else if(park){
             musicPage=t;exiting.Remove(t);
             SetMemory(t,false);
             t.View!.Visible=false;t.View.ZoomFactor=.8;
@@ -521,7 +543,7 @@ internal sealed partial class Browser:Form
     string keepText="";
     string[] keepHosts=[];
     bool CanSleep(Page t){
-        if(t==sidePage||t==musicPage||IsTelegram(t.Url)&&m.On("telegramAlerts",true)&&!guest)return false;
+        if(t==sidePage||t==telegramPage||t==musicPage||IsTelegram(t.Url)&&(KeepTelegram||m.On("telegramAlerts",true)&&!guest))return false;
         if(t.View==null||t.Id==m.Active||t.Id==split||t==miniPage||t.Pin||t.Playing||t.Busy||transferTabs.ContainsValue(t.Id))return false;
         string sites=m.Get("keep");
         if(sites=="")return true;
