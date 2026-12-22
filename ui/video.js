@@ -82,6 +82,7 @@
  }
  function playback(event){
   const v=event.target
+  if(threadOpen&&threadPanel?.contains(document.activeElement))return
   if(!autoEnabled||!(v instanceof HTMLVideoElement)||document.hidden||!isFeed()||pendingNext)return
   const at=v.currentTime,d=v.duration
   const url=location.pathname
@@ -148,7 +149,7 @@
  }
  function arrows(e){
   if(!feedStyle||!isFeed()||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp'].includes(e.key)||
-    e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog]'))return
+    e.target.closest?.('input,textarea,[contenteditable=true],[role=dialog],ytd-engagement-panel-section-list-renderer'))return
   if(performance.now()-lastStep<300||step(e.key==='ArrowDown'?1:-1)){e.preventDefault();e.stopImmediatePropagation()}
  }
  // Show the actual player above the feed. A manual popover escapes the reel's
@@ -180,6 +181,165 @@
   else video.setAttribute('popover',popover)
   if(controls)video.controls=true
  }
+ // Separate top-layer controls keep the player and its original DOM parent intact.
+ const threadSignal='https://ayana.invalid/shorts-comments'
+ const panelSelector='ytd-engagement-panel-section-list-renderer[target-id*="comments"]'
+ let strip=null,notice=null,sharing=null,noticeTimer=0,threadPanel=null,threadOpen=false,threadTimer=0
+ let oldPanelPopover=null,threadAttempt='',likeTimer=0,toolbarPath=''
+ function actionButton(kind){
+  const reel=compact?.video.closest(reelSelector)||document.querySelector('ytd-reel-video-renderer[is-active],ytm-reel-item-renderer[active]')||document.querySelector('ytd-shorts')
+  if(!reel)return
+  const root=reel.querySelector('reel-action-bar-view-model,#actions,ytd-reel-player-overlay-renderer')||reel
+  if(kind==='like'){
+   const button=root.querySelector('like-button-view-model button,#like-button button,yt-like-button-view-model button,toggle-button-view-model button[aria-pressed]')
+   if(button&&!/не нравится|dislike|don't like/i.test(button.getAttribute('aria-label')||''))return button
+  }
+  if(kind==='comments'){
+   const button=root.querySelector('#comments-button button,#comment-button button,[aria-controls*="comments"]')
+   if(button)return button
+  }
+  return [...root.querySelectorAll('button')].find(b=>{
+   const label=b.getAttribute('aria-label')||b.title||''
+   return kind==='comments'?/коммент|comment/i.test(label):/нравится|\blike\b/i.test(label)&&!/не нравится|dislike|don't like/i.test(label)
+  })
+ }
+ function showMessage(message){
+  if(!notice)return
+  clearTimeout(noticeTimer)
+  notice.textContent=message
+  if(!notice.matches(':popover-open'))notice.showPopover()
+  noticeTimer=setTimeout(()=>notice?.hidePopover(),3200)
+ }
+ function updateLike(){
+  if(!strip)return
+  const on=actionButton('like')?.getAttribute('aria-pressed')==='true'
+  strip.querySelector('[data-short=like]').setAttribute('aria-pressed',String(on))
+ }
+ function like(){
+  const target=actionButton('like')
+  if(!target||target.disabled){showMessage(en?'Likes unavailable':'Лайки недоступны');return}
+  const before=target.getAttribute('aria-pressed')
+  target.click();updateLike()
+  clearTimeout(likeTimer)
+  likeTimer=setTimeout(()=>{
+   updateLike()
+   if(target.isConnected&&target.getAttribute('aria-pressed')===before)
+    showMessage(en?'Like not saved. Check your YouTube sign-in.':'Лайк не сохранён. Проверьте вход в YouTube.')
+  },1100)
+ }
+ function layer(name){
+  const el=document.createElement('div')
+  el.dataset.ayanaLayer=name;el.setAttribute('popover','manual')
+  document.documentElement.append(el)
+  return el
+ }
+ function tool(parent,key,label,d,run){
+  const btn=document.createElement('button')
+  btn.type='button';btn.dataset.short=key;btn.title=label;btn.setAttribute('aria-label',label)
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24');path.setAttribute('d',d);svg.append(path);btn.append(svg)
+  btn.onclick=e=>{e.stopPropagation();run()}
+  parent.append(btn)
+  return btn
+ }
+ function share(){
+  if(sharing){sharing.remove();sharing=null;return}
+  const box=sharing=layer('share')
+  const field=document.createElement('input')
+  field.readOnly=true;field.value='https://www.youtube.com'+location.pathname
+  field.setAttribute('aria-label',en?'Short link':'Ссылка на Shorts')
+  field.onclick=()=>field.select()
+  box.append(field)
+  tool(box,'copy',en?'Copy link':'Копировать ссылку','M9 9h12v12H9z M5 15H3V3h12v2',async()=>{
+   try{await navigator.clipboard.writeText(field.value)}
+   catch{field.select();if(!document.execCommand('copy')){showMessage(en?'Press Ctrl+C':'Нажмите Ctrl+C');return}}
+   if(box!==sharing)return
+   share();showMessage(en?'Link copied':'Ссылка скопирована')
+  })
+  tool(box,'cancel',en?'Close':'Закрыть','M6 6l12 12M6 18 18 6',share)
+  box.showPopover();field.select()
+ }
+ function toolbar(){
+  if(!strip){
+   strip=layer('tools');notice=layer('notice');notice.setAttribute('role','status')
+   tool(strip,'previous',en?'Previous Short':'Предыдущий ролик','M5 15l7-7 7 7',()=>step(-1))
+   tool(strip,'next',en?'Next Short':'Следующий ролик','M5 9l7 7 7-7',()=>step(1))
+   tool(strip,'like',en?'Like':'Нравится','M7 10v11H3V10h4l4-7q4-1 3 4l-.5 2H19q3 0 2 4l-2 7q-.5 1-2 1H7',like)
+   tool(strip,'comments',en?'Comments':'Комментарии','M20.5 11.5a8.6 8.6 0 0 1-12 8L3 21l1.6-5a8.6 8.6 0 1 1 15.9-4.5ZM8 10h8m-8 4h5',()=>{
+    const button=actionButton('comments')
+    if(!threadOpen&&(!button||button.disabled||button.getAttribute('aria-disabled')==='true')){
+     showMessage(en?'Comments unavailable':'Комментарии недоступны');return
+    }
+    window.open(threadSignal,'_blank')
+   })
+   tool(strip,'share',en?'Share':'Поделиться','M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',share)
+  }
+  if(toolbarPath!==location.pathname){
+   if(sharing)share()
+   toolbarPath=location.pathname
+   clearTimeout(likeTimer)
+   notice.hidePopover()
+  }
+  if(!strip.matches(':popover-open'))strip.showPopover()
+  updateLike()
+  strip.querySelector('[data-short=comments]').setAttribute('aria-pressed',String(threadOpen))
+  if(threadOpen)displayThread()
+ }
+ function detachThread(){
+  if(!threadPanel)return
+  const p=threadPanel;threadPanel=null
+  if(p.matches(':popover-open'))p.hidePopover()
+  p.removeAttribute('data-ayana-comments')
+  if(oldPanelPopover===null)p.removeAttribute('popover')
+  else p.setAttribute('popover',oldPanelPopover)
+ }
+ function displayThread(){
+  if(!threadOpen||!feedStyle)return
+  const p=[...document.querySelectorAll(panelSelector)].find(x=>x.getAttribute('visibility')?.endsWith('_EXPANDED'))
+  if(p){
+   clearTimeout(threadTimer)
+   if(p!==threadPanel){
+    detachThread();threadPanel=p
+    oldPanelPopover=p.getAttribute('popover')
+    p.setAttribute('popover','manual');p.setAttribute('data-ayana-comments','')
+   }
+   if(!p.matches(':popover-open'))p.showPopover()
+   threadAttempt=location.pathname
+   return
+  }
+  if(threadPanel&&threadAttempt===location.pathname){
+   detachThread();window.open(threadSignal+'/close','_blank');return
+  }
+  detachThread()
+  if(threadAttempt===location.pathname)return
+  const button=actionButton('comments')
+  if(!button||button.disabled){showMessage(en?'Comments unavailable':'Комментарии недоступны');window.open(threadSignal+'/close','_blank');return}
+  threadAttempt=location.pathname;button.click()
+  clearTimeout(threadTimer)
+  threadTimer=setTimeout(()=>{
+   if(threadOpen&&!threadPanel){
+    showMessage(en?'Comments unavailable':'Комментарии недоступны')
+    window.open(threadSignal+'/close','_blank')
+   }
+  },4000)
+ }
+ function thread(open){
+  if(!feedStyle)return
+  threadOpen=open;threadAttempt=''
+  clearTimeout(threadTimer)
+  if(!open){
+   const close=threadPanel?.querySelector('#visibility-button button,#close-button button,button[aria-label="Close"],button[aria-label="Закрыть"]')
+   detachThread()
+   close?.click()
+  }
+  if(strip)toolbar()
+ }
+ function topLayersOff(){
+  clearTimeout(noticeTimer);clearTimeout(likeTimer);clearTimeout(threadTimer)
+  detachThread();threadOpen=false;threadAttempt='';toolbarPath=''
+  strip?.remove();sharing?.remove();notice?.remove()
+  strip=sharing=notice=null
+ }
  function displayShort(){
   feedFrame=0
   if(!feedStyle)return
@@ -193,8 +353,11 @@
   }
   if(video.controls)video.controls=false
   if(!video.matches(':popover-open')){
-   try{video.showPopover()}catch{releaseVideo()}
+   strip?.hidePopover()
+   if(threadPanel?.matches(':popover-open'))threadPanel.hidePopover()
+   try{video.showPopover()}catch{releaseVideo();return}
   }
+  toolbar()
  }
  function updateShort(){
   if(feedStyle&&!feedFrame)feedFrame=requestAnimationFrame(displayShort)
@@ -221,7 +384,7 @@
  function shorts(enable,side=false){
   if(!enable){
    compactEvents(false)
-   feedObserver?.disconnect();feedObserver=null
+   topLayersOff();feedObserver?.disconnect();feedObserver=null
    cancelAnimationFrame(feedFrame);feedFrame=0
    releaseVideo()
    feedStyle?.remove();feedStyle=null;refresh();return true
@@ -232,6 +395,37 @@
   candidate=null
   feedStyle=document.createElement('style')
   feedStyle.textContent=`
+   :root{--ayana-reel:100vw}
+   @media (min-aspect-ratio:3/5){:root{--ayana-reel:round(nearest,56.25vh,1px)}}
+   [data-ayana-comments]:popover-open:not([hidden]){
+    position:fixed!important;inset:0 0 0 var(--ayana-reel)!important;box-sizing:border-box!important;
+    display:flex!important;flex-direction:column!important;transform:none!important;visibility:visible!important;
+    pointer-events:auto!important;opacity:1!important;transition:none!important;animation:none!important;
+    width:calc(100vw - var(--ayana-reel))!important;max-width:none!important;min-width:0!important;
+    height:100vh!important;max-height:100vh!important;overflow:auto!important;margin:0!important;
+    background:var(--yt-spec-base-background,#fff)!important;overscroll-behavior:contain;border:0!important;border-radius:0!important
+   }
+   [data-ayana-comments] #content.ytd-engagement-panel-section-list-renderer{min-height:0!important;overflow:auto!important}
+   [data-ayana-layer]:popover-open{
+    position:fixed;inset:auto;display:flex;align-items:center;gap:7px;box-sizing:border-box;
+    overflow:visible;border:0;margin:0;padding:0;background:transparent;color:#fff;font:600 13px "Segoe UI",sans-serif;
+    left:calc(var(--ayana-reel) - 11px);bottom:14px;transform:translateX(-100%);flex-direction:column
+   }
+   [data-ayana-layer] button{box-sizing:border-box;background:#191720c9;backdrop-filter:blur(8px);
+    border:1px solid #ffffff36;color:white;border-radius:50%;cursor:pointer;display:grid;place-items:center;
+    padding:0;width:clamp(29px,6.7vh,39px);aspect-ratio:1;box-shadow:0 1px 5px #0003}
+   [data-ayana-layer] button:hover{background:#332c3df5;color:#ffb4d2}
+   [data-ayana-layer] button:focus-visible{outline:2px solid #ff92b9}
+   [data-ayana-layer] button[aria-pressed=true]{color:#2c1421;background:#ff92b9}
+   [data-ayana-layer] button svg{width:53%;height:auto;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+   [data-ayana-layer] button[data-short=next]{margin-bottom:clamp(0px,3vh,20px)}
+   [data-ayana-layer=share]:popover-open,[data-ayana-layer=notice]:popover-open{
+    left:9px;top:10px;bottom:auto;transform:none;flex-direction:row;width:calc(var(--ayana-reel) - 18px);padding:8px;
+    background:#19161ff5;box-shadow:0 3px 14px #0004;gap:5px;border-radius:14px;line-height:1.4
+   }
+   [data-ayana-layer=share] input{min-width:0;flex:1;background:#ffffff0e;color:#fff;font:13px "Segoe UI";border:none;border-radius:9px;padding:8px}
+   [data-ayana-layer=share] button{width:30px}
+   [data-ayana-layer]::backdrop,[data-ayana-comments]::backdrop{background:transparent!important;pointer-events:none!important}
    html,body{scrollbar-width:none!important}
    ytd-shorts:has(ytd-reel-video-renderer[is-active]) ytd-reel-video-renderer:not([is-active]),
    ytm-shorts:has(ytm-reel-item-renderer[active]) ytm-reel-item-renderer:not([active]){visibility:hidden!important}
@@ -241,7 +435,7 @@
    ytd-shorts,ytd-shorts #shorts-container{height:100vh!important;max-height:100vh!important}
    video[data-ayana-short]:popover-open{
     position:fixed!important;inset:0!important;display:block!important;box-sizing:border-box!important;
-    width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;
+    width:var(--ayana-reel)!important;height:100vh!important;max-width:none!important;max-height:none!important;
     min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;
     border:0!important;border-radius:0!important;transform:none!important;transition:none!important;
     object-fit:contain!important;object-position:center!important;background:black!important;
@@ -254,17 +448,20 @@
   compactEvents(true)
   feedObserver=new MutationObserver(records=>{
    for(const r of records){
+    if(r.target===strip||strip?.contains(r.target))continue
+    if(r.attributeName==='aria-pressed'&&!r.target.closest('reel-action-bar-view-model,#actions,ytd-reel-player-overlay-renderer'))continue
+    if(r.attributeName==='visibility'&&(!threadOpen||!r.target?.matches(panelSelector)))continue
     if(r.type==='attributes'||compact&&!compact.video.isConnected){updateShort();return}
     for(const node of r.addedNodes){
-     if(node.nodeType===1&&(node.matches('video')||node.querySelector('video'))){updateShort();return}
+     if(node.nodeType===1&&(node.matches('video,reel-action-bar-view-model')||node.querySelector('video')||threadOpen&&node.matches(panelSelector))){updateShort();return}
     }
    }
   })
-  feedObserver.observe(document.documentElement,{subtree:true,childList:true,attributeFilter:['is-active','active','controls']})
+  feedObserver.observe(document.documentElement,{subtree:true,childList:true,attributeFilter:['is-active','active','controls','aria-pressed','visibility']})
   displayShort()
   return true
  }
- Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,autoShorts,status:()=>result})})
+ Object.defineProperty(window,slot,{value:Object.freeze({probe,run,shorts,step,thread,autoShorts,status:()=>result})})
  if(!document.pictureInPictureEnabled||!window.HTMLVideoElement?.prototype.requestPictureInPicture)return
  function hide(){
   clearTimeout(fade)

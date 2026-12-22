@@ -47,6 +47,76 @@ internal sealed partial class Browser
     const string TelegramHome="https://web.telegram.org/a/";
     Page? telegramPage;
     bool KeepTelegram=>!guest&&m.On("backgroundTelegram",true);
+    Page? InboxPage()=>telegramPage??m.Tabs.FirstOrDefault(x=>IsTelegram(x.Url)&&x.Core!=null);
+    // A one-shot, user-requested preview of rows already loaded by Telegram Web.
+    // Never open a chat, fetch more history or retain previews in the profile.
+    async Task PreviewInbox(string request){
+        var page=InboxPage();
+        string[][] rows=[];
+        if(page?.Core is {} c&&IsTelegram(c.Source)&&page.Error==""){
+            try{
+                var result=await c.ExecuteScriptAsync("""
+                  (()=>{
+                    if(location.origin!=='https://web.telegram.org')return []
+                    const list=document.querySelector('#LeftColumn .chat-list,#column-left .chatlist')
+                    if(!list)return []
+                    const output=[],seen=new Set()
+                    for(const badge of list.querySelectorAll('[data-testid="chat-unread"],.unread-count,.UnreadCount,.badge-unread,.unread,.Badge,.badge')){
+                      if(!badge.getClientRects().length||!badge.matches('[data-testid="chat-unread"]')&&!/^\s*\d+[KМMК+]?\s*$/i.test(badge.textContent))continue
+                      const row=badge.closest('.Chat,.chat-item-clickable,.chatlist-chat,.ListItem,[data-peer-id]')
+                      if(!row||seen.has(row)||row.querySelector('.draft,.is-draft'))continue
+                      seen.add(row)
+                      const read=(selector,limit)=>row.querySelector(selector)?.textContent?.trim().slice(0,limit)||''
+                      const name=read('.fullName,.full-name,.peer-title,.chat-title,.title',72)
+                      const message=read('.last-message,.last-message-wrapper,.subtitle .message,.dialog-subtitle .message,.user-last-message,.message',130)
+                      if(name&&message)output.push([name,message])
+                      if(output.length===3)break
+                    }
+                    return output
+                  })()
+                  """);
+                if(page==InboxPage()&&page.Core==c&&IsTelegram(c.Source)&&result.Length<=6000)
+                    rows=System.Text.Json.JsonSerializer.Deserialize<string[][]>(result)??[];
+            }catch(Exception e)when(e is InvalidOperationException or COMException or System.Text.Json.JsonException){}
+        }
+        if(IsLive)Send(new{kind="inboxPreview",request,rows});
+    }
+    bool readingInbox;
+    async Task InboxStatus(){
+        if(readingInbox)return;
+        readingInbox=true;
+        try{
+            var page=InboxPage();
+            // Only a pinned widget may start a hidden Telegram session.
+            if(page==null&&KeepTelegram&&new[]{"menuWidgets","quickWidgets"}.Any(k=>m.Get(k,"").Split(',').Contains("telegram"))){
+                page=telegramPage=new Page{Url=TelegramHome,Space=m.Space};
+                await LoadPage(page,false);
+            }
+            int? count=null;
+            if(page?.Core is {} c&&IsTelegram(c.Source)&&page.Error==""){
+                // Background checks only return a numeric counter.
+                var value=await c.ExecuteScriptAsync("""
+                  (()=>{
+                    if(location.origin!=='https://web.telegram.org')return null
+                    const title=document.title.match(/^\s*\(([\d\s,]+)\+?\)/)
+                    if(title)return Number(title[1].replace(/\D/g,''))
+                    const all=document.querySelector('#LeftColumn .Tab:first-child .badge,.folders-tabs .menu-horizontal-div-item:first-child .badge')
+                    const n=all?.textContent?.trim()
+                    if(n&&/^\d+$/.test(n))return Number(n)
+                    const list=document.querySelector('#LeftColumn .chat-list,#column-left .chatlist')
+                    if(!list)return null
+                    return [...list.querySelectorAll('[data-testid="chat-unread"],.unread-count,.UnreadCount,.badge-unread,.unread,.Badge,.badge')]
+                      .filter(b=>b.getClientRects().length&&/^\d+$/.test(b.textContent.trim()))
+                      .reduce((n,b)=>n+Number(b.textContent),0)
+                  })()
+                  """);
+                if(page.Core==c&&IsTelegram(c.Source)&&int.TryParse(value,out int n)&&n>=0)count=n;
+            }
+            if(IsLive)Send(new{kind="inbox",count,busy=page?.Busy==true});
+        }catch(Exception e)when(e is InvalidOperationException or COMException){
+            if(IsLive)Send(new{kind="inbox",busy=false});
+        }finally{readingInbox=false;}
+    }
     void StopTelegram(){
         var old=telegramPage;telegramPage=null;
         if(old==null)return;

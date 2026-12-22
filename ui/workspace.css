@@ -1,6 +1,36 @@
 #error.paired{right:calc(100% - var(--divide,50%))}
 #other-error{left:calc(var(--divide,50%) + 9px)}
 .ratioTools{display:flex;gap:8px}.ratioTools button{flex:1;padding:9px 6px}
+.quickCards{display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px;margin-bottom:16px}
+#quick .quickCards{max-width:820px}
+#quick .quickCards:has(>:only-child){max-width:410px}
+#drawer .quickCards{grid-template-columns:minmax(0,1fr);margin:10px 0}
+.quickCard{display:flex;align-items:center;gap:6px;min-width:0;padding:10px;border-radius:16px;border:1px solid var(--line);container-type:inline-size}
+.spotifyCard{--brand:#24ce70;background:linear-gradient(115deg,#22b65d22,transparent),var(--panel)}
+.telegramCard{--brand:#35acec;background:linear-gradient(115deg,#38a2ff22,transparent),var(--panel)}
+.quickTitle{flex:1;min-width:0;gap:11px;text-align:left;padding:3px}
+.quickTitle small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.quickTitle strong{font-size:14px}
+.quickArt{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:11px;background:var(--field);overflow:hidden}
+.quickArt svg{width:26px;height:26px}
+.quickArt img{position:absolute;width:100%;height:100%;object-fit:cover}
+.telegramCard{flex-wrap:wrap}
+.telegramCard [aria-expanded=true] svg{transform:rotate(180deg)}
+.peekList{width:100%;min-width:0;font-size:12px;padding:2px 6px}
+.peekList>div{border-top:1px solid var(--line);padding:8px 0}
+.peekList small{margin-top:3px;color:var(--muted);font-size:12px}
+.quickTitle .unread{background:#39abed;color:#0c2333;padding:3px 9px;border-radius:20px;margin-right:6px;font-size:13px}
+.miniTransport{display:flex;align-items:center;gap:2px}
+.miniTransport button{border-radius:50%;color:var(--text);width:29px;height:29px}
+.miniTransport .bigPlay{background:var(--brand);color:#082119;width:35px;height:35px}
+.miniTransport .bigPlay:hover{filter:brightness(1.13)}
+@container (width < 255px){.quickTitle{gap:6px}.quickArt{width:30px;height:30px}.miniTransport{gap:0}.miniTransport button{width:25px;height:25px}.miniTransport .bigPlay{width:29px;height:29px}}
+.orderList{padding:4px 8px;border:1px solid var(--line);background:var(--field);border-radius:13px}
+.orderList .line{min-height:39px;gap:5px;padding:3px 0}
+.orderItem+.orderItem{border-top:1px solid var(--line)}
+.orderItem>svg{margin:0 6px;color:var(--muted)}
+.orderItem .ico{width:26px;height:27px}
+.orderItem .ico svg{width:16px}
 #drawer.playerPane{width:min(380px,49vw)}
 #drawer.playerPane.musicWide{width:min(900px,78vw)}
 .playerPane #body{display:flex;flex-direction:column;flex:1;overflow:hidden;padding:14px}
@@ -26,7 +56,8 @@
 #musicHelp{border-bottom:1px solid var(--line);font-size:12px}
 #musicHost{font-size:12px;color:var(--muted);padding:0 6px 8px}
 #musicSpace{flex:1;min-height:0;background:#141414}
-#drawer.shortsPane{width:min(390px,52vw);bottom:auto;border-radius:4px 4px 15px 15px}
+#drawer.shortsPane{box-sizing:content-box;padding-right:var(--comments,0px);width:min(388px,52vw);bottom:auto;border-radius:4px 4px 15px 15px}
+#drawer.shortsPane.discuss #paneGrip{display:none}
 #drawer.shortsPane #panelHead{display:none}
 #drawer.shortsPane #body{overflow:hidden;padding:0;container-type:inline-size}
 #shortsSpace{width:100%;aspect-ratio:9/16;overflow:hidden;background:#101014;display:grid;place-items:center}

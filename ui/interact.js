@@ -66,7 +66,7 @@ function allowResize(id,vertical){
  }
  grip.onpointerdown=e=>{
   if(e.button)return
-  e.preventDefault();drag={x:e.clientX,w:el.offsetWidth};grip.setPointerCapture(e.pointerId)
+  e.preventDefault();drag={x:e.clientX,w:panel==='shortsSide'&&!vertical?parseFloat(getComputedStyle(el).width):el.offsetWidth};grip.setPointerCapture(e.pointerId)
  }
  grip.onpointermove=e=>{if(drag)size(drag.w+(e.clientX-drag.x)*direction())}
  grip.onlostpointercapture=()=>{if(drag){drag=null;remember()}}

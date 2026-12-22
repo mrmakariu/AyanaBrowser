@@ -71,17 +71,20 @@ internal sealed partial class Browser
         return host=="i.scdn.co"||host.EndsWith(".spotifycdn.com",StringComparison.Ordinal)
             ||host.EndsWith(".scdn.co",StringComparison.Ordinal);
     }
-    async Task MusicStatus(){
+    Page? WidgetPlayer()=>musicPage is {Playing:true}?musicPage:
+        m.Tabs.FirstOrDefault(x=>x.Playing&&PlayerUrl(x.Url)&&x.Core!=null)??musicPage??
+        m.Tabs.FirstOrDefault(x=>PlayerUrl(x.Url)&&x.Core!=null);
+    async Task MusicStatus(bool widget=false){
         if(readingMusic)return;
         readingMusic=true;
-        var page=musicPage;
+        var page=widget?WidgetPlayer():musicPage;
         MusicDetails? data=null;
         try{
             if(page?.Core is {} c&&PlayerUrl(c.Source)&&page.Error=="")
                 data=JsonSerializer.Deserialize<MusicDetails>(await c.ExecuteScriptAsync(ReadPlayer),Program.Json);
         }catch(Exception){/* navigation in progress */}
         finally{readingMusic=false;}
-        if(page!=musicPage||!IsLive)return;
+        if(!IsLive||page!=(widget?WidgetPlayer():musicPage))return;
         var lists=(data?.Lists??[]).Where(x=>x!=null&&PlaylistUrl(x.Url)!=""&&!string.IsNullOrWhiteSpace(x.Title))
             .Select(x=>new Link(Short(x.Title,80),PlaylistUrl(x.Url))).DistinctBy(x=>x.Url).Take(24).ToList();
         var current=PlaylistUrl(page?.Url??"");
@@ -119,7 +122,7 @@ internal sealed partial class Browser
         Send(new{kind="expandMusic"});
     }
     async Task MusicAction(string cmd,string v,string label){
-        if(cmd=="poll"){await MusicStatus();return;}
+        if(cmd is "poll" or "widget"){await MusicStatus(cmd=="widget");return;}
         musicHint="";
         var url=PlaylistUrl(v);
         switch(cmd){
@@ -139,12 +142,13 @@ internal sealed partial class Browser
             case "playlist":if(url!="")await PlayList(url);break;
             case "previous":case "toggle":case "next":
                 queueTicket++;
-                if(musicPage==null||!await PressMusic(musicPage,cmd)){
+                var target=v=="widget"?WidgetPlayer():musicPage;
+                if(target==null||!await PressMusic(target,cmd)){
                     musicHint=T("Откройте веб-плеер и включите музыку.","Open the web player and start listening.");
                     Send(new{kind="expandMusic"});
                 }
                 break;
         }
-        await MusicStatus();
+        await MusicStatus(v=="widget");
     }
 }

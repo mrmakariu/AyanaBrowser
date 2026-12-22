@@ -23,12 +23,20 @@ internal sealed partial class Browser
                 <ytd-shorts>
                   <ytd-reel-video-renderer is-active style="display:block;transform:translateX(12px);overflow:hidden;width:86%;height:88vh">
                     <video muted autoplay playsinline></video>
+                    <reel-action-bar-view-model>
+                     <button aria-pressed="false" aria-label="Like" onclick="this.setAttribute('aria-pressed',String(this.getAttribute('aria-pressed')!=='true'))"></button>
+                     <button aria-label="Comments" onclick="document.querySelector('[target-id]').setAttribute('visibility','ENGAGEMENT_PANEL_VISIBILITY_EXPANDED')"></button>
+                    </reel-action-bar-view-model>
                   </ytd-reel-video-renderer>
                   <ytd-reel-video-renderer style="display:block;height:90vh;background:red">Next reel</ytd-reel-video-renderer>
                   <div style="position:fixed;inset:0;z-index:2147483647;background:#f24">YouTube controls</div>
                   <div id="navigation-button-up"><button onclick="move(-1)">↑</button></div>
                   <div id="navigation-button-down"><button onclick="move(1)">↓</button></div>
                 </ytd-shorts>
+                <ytd-engagement-panel-section-list-renderer target-id="engagement-panel-comments-section" visibility="ENGAGEMENT_PANEL_VISIBILITY_HIDDEN">
+                    <div id="visibility-button"><button aria-label="Close" onclick="this.closest('[target-id]').setAttribute('visibility','ENGAGEMENT_PANEL_VISIBILITY_HIDDEN')">×</button></div>
+                    <ytd-comments>Comments</ytd-comments>
+                </ytd-engagement-panel-section-list-renderer>
                 <script>
                 const v=document.querySelector('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
                 if(location.pathname==='/shorts/')history.replaceState({},'','/shorts/ayana-local-feed')
@@ -58,6 +66,48 @@ internal sealed partial class Browser
         })()
         """;
     static bool Portrait(Size video)=>Math.Abs(video.Width*16-video.Height*9)<=24;
+    async Task ClickShortControl(CoreWebView2 site,string action){
+        var json=await site.ExecuteScriptAsync("(()=>{const r=document.querySelector('[data-short="+action+"]')?.getBoundingClientRect();return r&&[r.x+r.width/2,r.y+r.height/2]})()");
+        var point=JsonSerializer.Deserialize<double[]>(json)??throw new Exception("Missing button "+action);
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await site.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=point[0],y=point[1],button="left",clickCount=1}));
+    }
+    async Task TestDiscussion(Page page,bool live=false){
+        var site=page.Core!;
+        var size=page.View!.Size;
+        var width=await site.ExecuteScriptAsync("document.querySelector('[data-ayana-short]').offsetWidth");
+        await ClickShortControl(site,"comments");
+        const string beside="""
+            (()=>{
+                const v=document.querySelector('[data-ayana-short]'),p=document.querySelector('[data-ayana-comments]:popover-open')
+                if(!p||!v)return false
+                const r=p.getBoundingClientRect()
+                return Math.abs(v.getBoundingClientRect().right-r.left)<2&&r.width>150&&r.height===innerHeight&&
+                    p.contains(document.elementFromPoint(innerWidth-20,innerHeight/2))&&!!p.querySelector('ytd-comments')
+            })()
+            """;
+        for(int i=0;i<60&&await site.ExecuteScriptAsync(beside)!="true";i++)await Task.Delay(150);
+        if(await site.ExecuteScriptAsync(beside)!="true")Program.Report("Discussion "+await site.ExecuteScriptAsync("""
+            ({width:innerWidth,video:document.querySelector('[data-ayana-short]')?.offsetWidth,
+              panels:[...document.querySelectorAll('[target-id*="comments"]')].map(n=>[n.getAttribute('visibility'),n.getBoundingClientRect().toJSON(),n.matches(':popover-open')]),
+              hit:document.elementFromPoint(innerWidth-20,innerHeight/2)?.localName})
+            """));
+        Check(page.View.Width>size.Width&&page.View.Height==size.Height&&await site.ExecuteScriptAsync(beside)=="true"&&
+            await site.ExecuteScriptAsync("document.querySelector('[data-ayana-short]').offsetWidth")==width,"YouTube comments on the right preserve video width and height");
+        if(live){
+            await Task.Delay(1200);
+            Program.Report("Visible comment count "+await site.ExecuteScriptAsync("document.querySelectorAll('[data-ayana-comments] ytd-comment-thread-renderer').length"));
+        }else{
+            await site.ExecuteScriptAsync("document.querySelector('[data-ayana-comments]').dispatchEvent(new WheelEvent('wheel',{deltaY:90,bubbles:true,cancelable:true}))");
+            Check(await site.ExecuteScriptAsync("window.index===1")=="true","Scrolling comments does not skip a Short");
+        }
+        if(!live&&page==shortsSidePage)
+            await site.ExecuteScriptAsync("document.querySelector('[data-ayana-comments] #visibility-button button').click()");
+        else await ClickShortControl(site,"comments");
+        for(int i=0;i<30&&page.View.Size!=size;i++)await Task.Delay(100);
+        await Task.Delay(240);
+        Check(page.View.Size==size&&await site.ExecuteScriptAsync("!document.querySelector('[data-ayana-comments]')&&"+OnlyShort)=="true","Close comments without changing the clip");
+    }
     async Task TestLiveShorts(){
         var shell=ui.CoreWebView2;
         await shell.ExecuteScriptAsync("document.querySelector('#rail [data-panel=shortsSide]').click()");
@@ -86,6 +136,7 @@ internal sealed partial class Browser
         }
         Check(page.View!.Visible&&page.Error==""&&IsShorts(page.Url)&&await site.ExecuteScriptAsync("!!("+visible+")")=="true","Live Shorts feed loads in the sidebar");
         Check(await site.ExecuteScriptAsync(OnlyShort)=="true","Live video fills the sidebar with no YouTube overlays");
+        await TestDiscussion(page,true);
         await shell.ExecuteScriptAsync("document.querySelector('#body [data-pref=autoShorts]').click()");
         await Until(()=>m.On("autoShorts"));await Task.Delay(900);
         var url=page.Url;
@@ -123,11 +174,12 @@ internal sealed partial class Browser
         Check(await site.ExecuteScriptAsync("v.click();v.paused")=="true","Click the video to pause without bringing back site controls");
         await site.ExecuteScriptAsync("v.click()");await Task.Delay(240);
         Check(await site.ExecuteScriptAsync("!v.paused&&"+OnlyShort)=="true","Click the video again to resume");
-        await StepShort(1);await Task.Delay(500);
+        await TestDiscussion(page);
+        await ClickShortControl(site,"next");await Task.Delay(500);
         Check(await site.ExecuteScriptAsync("window.index===2")=="true","Shorts next action");
         SelectPage(original);await Task.Delay(350);
         Check(page.View!.Visible&&page.View.Parent==win&&!CanSleep(page)&&await site.ExecuteScriptAsync("!document.hidden")=="true","Shorts stay visible across tab changes");
-        await StepShort(-1);await Task.Delay(550);
+        await ClickShortControl(site,"previous");await Task.Delay(550);
         Check(await site.ExecuteScriptAsync("window.index===1")=="true","Shorts previous action in background");
         await site.ExecuteScriptAsync("document.body.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}))");
         await Task.Delay(500);
@@ -163,6 +215,12 @@ internal sealed partial class Browser
             $('#shortsSpace').offsetHeight+$('.shortsControls').offsetHeight===$('#drawer').clientHeight
             """)=="true","Sidebar fits one 9:16 player and only the auto-scroll switch");
         Check(await site.ExecuteScriptAsync(OnlyShort)=="true","No page chrome or next card at any edge");
+        await ClickShortControl(site,"like");await Task.Delay(200);
+        Check(await site.ExecuteScriptAsync("document.querySelector('[data-short=like]').getAttribute('aria-pressed')==='true'&&!!document.querySelector('reel-action-bar-view-model [aria-pressed=true]')")=="true","Like invokes the active reel button and reflects its state");
+        await ClickShortControl(site,"share");await Task.Delay(200);
+        Check(await site.ExecuteScriptAsync("document.querySelector('[data-ayana-layer=share] input')?.value===location.origin+location.pathname")=="true","Share opens the current Short link");
+        await ClickShortControl(site,"cancel");
+        await TestDiscussion(feed);
         var initial=sideBox;
         await shell.ExecuteScriptAsync("$('#drawer').style.width='180px';layout()");
         await Task.Delay(360);
@@ -451,6 +509,9 @@ internal sealed partial class Browser
             var core=ui.CoreWebView2;
             if(Environment.GetEnvironmentVariable("AYANA_MEMORY_TEST")=="1"){
                 await MeasureSession();Program.Report("DONE MEMORY");return;
+            }
+            if(Environment.GetEnvironmentVariable("AYANA_WIDGET_TEST")=="1"){
+                await TestWorkspace();Program.Report("DONE WIDGETS");return;
             }
             if(Environment.GetEnvironmentVariable("AYANA_FOCUS_TEST")=="1"){
                 await TestHeldTab();await TestWorkspace();Program.Report("DONE FOCUS");return;

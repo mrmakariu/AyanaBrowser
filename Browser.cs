@@ -437,6 +437,7 @@ internal sealed partial class Browser:Form
             };
             c.SourceChanged+=(_,e)=>{
                 if(t.View!=v||t.DownloadOnly)return;
+                if(e.IsNewDocument&&(t==shortsPage||t==shortsSidePage))CloseDiscussion(t);
                 if(t==shortsPage){
                     if(!IsShorts(c.Source))BeginInvoke(()=>{if(t==shortsPage&&!IsShorts(t.Core?.Source))ReturnShorts();});
                 }
@@ -501,6 +502,12 @@ internal sealed partial class Browser:Form
             c.NewWindowRequested+=(_,e)=>{
                 e.Handled=true;
                 if(OwnPage(c.Source)&&ExtensionWindow(c,e,t.ExtensionOwner,extMarker,t))return;
+                if(e.Uri==CommentsSignal||e.Uri==CommentsSignal+"/close"){
+                    bool toggle=e.Uri==CommentsSignal;
+                    if(t.View==v&&(t==shortsSidePage||t==shortsPage)&&IsShorts(c.Source)&&(!toggle||e.IsUserInitiated))
+                        BeginInvoke(()=>{if(t.View==v&&!CloseDiscussion(t)&&toggle)Discussion(t,true);});
+                    return;
+                }
                 if(e.Uri==ShortsSignal){
                     if(t.View==v&&(Active==t||Other==t||t==shortsPage||t==shortsSidePage)&&e.IsUserInitiated&&IsShorts(c.Source))
                         BeginInvoke(async()=>{

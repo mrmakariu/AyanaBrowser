@@ -94,6 +94,29 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("show()");
         await Until(()=>!musicPage.View!.Visible);
         Check(musicPage.Core==player&&!m.Tabs.Contains(musicPage)&&!CanSleep(musicPage),"Player survives closing the panel without a tab");
+        await shell.ExecuteScriptAsync("show('menu');$('#panelHead [data-v=menuEdit]').click();$('#body [data-v=\"menuItems.aya\"][data-cmd=itemUp]').click()");
+        await Until(()=>m.Get("menuItems","").StartsWith("aya,spotify"));
+        await shell.ExecuteScriptAsync("$('#body [data-v=\"menuItems.aya\"][data-cmd=itemToggle]').click();$('#body [data-v=\"menuWidgets.spotify\"]').click();$('#body [data-v=menu]').click()");
+        await Until(()=>m.Get("menuWidgets","")=="spotify");
+        await Task.Delay(350);
+        Check(await Is("panel==='menu'&&!$('#body [data-v=aya]')&&!!$('#body .spotifyCard .bigPlay')&&!!$('#body #releaseCard')"),"Editable menu preserves update and edit controls");
+        await shell.ExecuteScriptAsync("show('quick');$('#body [data-v=\"quickWidgets.spotify\"]').click()");
+        await Until(()=>m.Get("quickWidgets","")=="spotify");
+        await Task.Delay(400);
+        await shell.ExecuteScriptAsync("show();syncWidgets()");
+        await Task.Delay(350);
+        Check(await Is("$('#quick .spotifyCard').innerText.includes('Полярная звезда')&&$('#quick .quickArt img')?.naturalWidth>0"),"Quick access shows track, artist and web player cover");
+        await player.ExecuteScriptAsync("window.next=window.prev=window.toggle=false");
+        await shell.ExecuteScriptAsync("$('#quick .spotifyCard .bigPlay').click()");
+        await Task.Delay(440);
+        Check(await player.ExecuteScriptAsync("window.toggle&&!window.prev&&!window.next")=="true"&&await Is("!panel"),"Quick player sends a single playback command without opening a panel");
+        await Preview("quick-music");
+        await shell.ExecuteScriptAsync("show('menuEdit')");
+        await Preview("menu-editor");
+        await shell.ExecuteScriptAsync("$('#body [data-cmd=resetMenu]').click();show()");
+        await Until(()=>m.Get("menuWidgets","")=="");
+        Check(m.Get("menuItems","").StartsWith("spotify,aya"),"Reset menu restores order and default visibility");
+        m.Prefs.Remove("menuItems");m.Prefs.Remove("menuWidgets");m.Prefs.Remove("quickWidgets");State(true);
         await MusicAction("off","","");
         Check(musicPage==null,"Stop releases Spotify controller");
         New(PlayerHome);await Until(()=>Active.Title=="Spotify test"&&!Active.Busy);
@@ -141,6 +164,26 @@ internal sealed partial class Browser
         await core.ExecuteScriptAsync("show()");
         await Until(()=>sidePage==null);
         Check(telegramPage?.Core==first&&!telegramPage!.View!.Visible&&!CanSleep(telegramPage)&&Active==prior,"Telegram stays connected without a tab when the panel closes");
+        await first!.ExecuteScriptAsync("""
+            document.title='(17) Telegram'
+            document.body.innerHTML='<div id="LeftColumn"><div class="chat-list"><div class="Chat"><span class="fullName">Команда</span><span class="last-message">Встреча в 15:00 &lt;img&gt;</span><b data-testid="chat-unread">17</b></div><div class="Chat"><span class="fullName">Другой</span><span class="last-message">Уже прочитано</span></div></div></div>'
+            """);
+        await core.ExecuteScriptAsync("show('quick');$('#body [data-v=\"quickWidgets.telegram\"]').click()");
+        await Until(()=>m.Get("quickWidgets","")=="telegram");
+        await InboxStatus();await Task.Delay(300);
+        Check(await core.ExecuteScriptAsync("$('#quick .unread')?.textContent==='17'")=="true","Background Telegram Web unread badge appears in quick access");
+        Check(await core.ExecuteScriptAsync("!$('#quick .peekList')&&!$('#quick').innerText.includes('Встреча')")=="true","No message preview by default");
+        await core.ExecuteScriptAsync("$('#quick [data-cmd=peekInbox]').click()");await Task.Delay(320);
+        for(int i=0;i<35&&await core.ExecuteScriptAsync("!!$('#quick .peekList strong')")!="true";i++)await Task.Delay(100);
+        Check(await core.ExecuteScriptAsync("$('#quick .peekList')?.innerText.includes('Встреча')&&!$('#quick .peekList').innerText.includes('прочитано')&&!$('#quick .peekList img')")=="true","Only requested unread previews are shown as plain text");
+        using(var screenshot=File.Create(Path.Combine(AppContext.BaseDirectory,"telegram-widget.png")))
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,screenshot);
+        await core.ExecuteScriptAsync("$('#quick .telegramCard button').click()");
+        await Until(()=>sidePage==telegramPage&&telegramPage!.View!.Visible);
+        Check(await core.ExecuteScriptAsync("!$('.peekList')")=="true","Leaving the widget discards the preview");
+        Check(telegramPage!.Core==first&&m.Tabs.Count==before,"Unread card opens the same Telegram Web session");
+        await first.ExecuteScriptAsync("document.title='Telegram fixture'");
+        await core.ExecuteScriptAsync("show()");m.Prefs.Remove("quickWidgets");State(true);await Task.Delay(200);
         await core.ExecuteScriptAsync("run('telegram')");
         await Until(()=>Active.Title=="Telegram fixture"&&!Active.Busy);
         var tg=Active;int count=m.Tabs.Count;

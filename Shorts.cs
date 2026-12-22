@@ -10,6 +10,28 @@ internal sealed partial class Browser
     bool shortsChanging;
     const string ShortsHome="https://www.youtube.com/shorts/";
     Page? shortsSidePage;
+    const string CommentsSignal="https://ayana.invalid/shorts-comments";
+    bool sideDiscussion;
+    int discussionWidth,discussionShift;
+    void Discussion(Page page,bool open){
+        if(page.Core is not {} core)return;
+        if(page==shortsSidePage){
+            sideDiscussion=open;Send(new{kind="comments",open});
+        }else if(page==shortsPage&&shortsWindow is {} win){
+            int video=win.ClientSize.Width-discussionWidth;
+            var area=Screen.FromControl(win).WorkingArea;
+            int extra=open?Math.Max(0,Math.Min(380*win.DeviceDpi/96,area.Width-video)):0;
+            int original=win.Left+discussionShift;
+            int x=Program.Test?original:Math.Clamp(original,area.Left,Math.Max(area.Left,area.Right-video-extra));
+            discussionWidth=extra;discussionShift=original-x;
+            win.SetBounds(x,win.Top,video+extra,win.Height);
+        }else return;
+        _=VideoEval(core,null,MiniScript+"thread("+(open?"true":"false")+")");
+    }
+    bool CloseDiscussion(Page? page){
+        if(page==null||!(page==shortsSidePage&&sideDiscussion||page==shortsPage&&discussionWidth>0))return false;
+        Discussion(page,false);return true;
+    }
     CheckBox? shortsAutoBox;
     static bool IsShortsRoute(string? url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)
         &&uri.Scheme=="https"&&uri.IsDefaultPort&&uri.UserInfo==""
@@ -23,7 +45,7 @@ internal sealed partial class Browser
         if(!open){
             var old=shortsSidePage;
             if(old==null)return;
-            shortsSidePage=null;
+            shortsSidePage=null;sideDiscussion=false;
             if(sidePage==old)sidePage=null;
             old.Drop();
             State();
@@ -41,7 +63,7 @@ internal sealed partial class Browser
     }
     void PromoteShorts(){
         if(shortsSidePage is not {} page)return;
-        shortsSidePage=null;sidePage=null;
+        shortsSidePage=null;sideDiscussion=false;sidePage=null;
         if(page.Core is {} core)_=VideoEval(core,null,MiniScript+"shorts(false)");
         page.Space=m.Space;m.Tabs.Add(page);
         Send(new{kind="closeSide"});
@@ -153,14 +175,17 @@ internal sealed partial class Browser
                 if(!resizing){win.Location=bounds.Location+(Size)delta;return;}
                 var area=Screen.FromControl(win).WorkingArea;
                 int change=Math.Abs(delta.X)>Math.Abs(delta.Y)?delta.X:(int)Math.Round(delta.Y*9.0/16);
-                int max=Math.Min(MaxWidth(area),Math.Min(area.Right-bounds.Left,(area.Bottom-bounds.Top-barHeight)*9/16));
-                if(max>=ScalePx(180))win.ClientSize=Fit(Math.Clamp(bounds.Width+change,ScalePx(180),max));
+                int max=Math.Min(MaxWidth(area),Math.Min(area.Right-bounds.Left-discussionWidth,(area.Bottom-bounds.Top-barHeight)*9/16));
+                if(max>=ScalePx(180)){
+                    var fitted=Fit(Math.Clamp(bounds.Width-discussionWidth+change,ScalePx(180),max));
+                    win.ClientSize=new Size(fitted.Width+discussionWidth,fitted.Height);
+                }
             };
             bar.MouseUp+=(_,_)=>bar.Capture=false;
             win.KeyDown+=(_,e)=>{
                 if(e.KeyCode!=Keys.Escape&&e.KeyData!=(Keys.Alt|Keys.P))return;
                 e.Handled=e.SuppressKeyPress=true;
-                BeginInvoke(()=>{if(shortsWindow==win)ReturnShorts();});
+                BeginInvoke(()=>{if(shortsWindow==win&&(e.KeyCode!=Keys.Escape||!CloseDiscussion(page)))ReturnShorts();});
             };
             win.FormClosing+=(_,_)=>{if(shortsWindow==win)ReturnShorts(false);};
             win.MouseWheel+=(_,e)=>{if(e.Delta!=0)_=StepShort(-e.Delta);};
@@ -183,7 +208,7 @@ internal sealed partial class Browser
 
     void ReturnShorts(bool closeWindow=true){
         if(shortsWindow is not {} window||shortsPage is not {} page)return;
-        shortsWindow=null;shortsPage=null;shortsAutoBox=null;
+        shortsWindow=null;shortsPage=null;shortsAutoBox=null;discussionWidth=discussionShift=0;
         if(miniPage==page){miniPage=null;miniFrame=null;miniWatch.Enabled=false;}
         if(page.View is {IsDisposed:false} view){
             if(page.Core is {} core)_=VideoEval(core,null,MiniScript+"shorts(false)");

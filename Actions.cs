@@ -23,6 +23,7 @@ internal sealed partial class Browser
         if(sender!=null&&(sender==shortsPage?.View||sender==shortsSidePage?.View)&&(key=="Escape"||cmd=="pip")){
             e.Handled=e.SuppressKeyPress=true;
             BeginInvoke(async()=>{
+                if(key=="Escape"&&CloseDiscussion(sender==shortsPage?.View?shortsPage:shortsSidePage))return;
                 if(sender==shortsPage?.View){ReturnShorts();return;}
                 if(shortsSidePage is not {} feed||sender!=feed.View)return;
                 if(key=="Escape"){Send(new{kind="closeSide"});return;}
@@ -62,8 +63,11 @@ internal sealed partial class Browser
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
+            case "closeComments":CloseDiscussion(shortsSidePage);return;
             case "shortsTab":PromoteShorts();return;
             case "reloadShorts":if(shortsSidePage!=null){SetShortsSide(false);SetShortsSide(true);LayoutViews();}return;
+            case "inboxPreview":await PreviewInbox(v);return;
+            case "inboxStatus":await InboxStatus();return;
             case "telegramSide":await TelegramSide();return;
             case "telegram":OpenTelegram();return;
             case "previewOff":HideTabCard();return;

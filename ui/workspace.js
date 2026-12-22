@@ -60,8 +60,8 @@ function musicPanel(){
   </section>`
 }
 function musicCommand(key,value='',label=''){post('music',value,key,{label})}
-function paintCover(sources){
- const slot=$('#artwork'),key=JSON.stringify(sources)
+function paintCover(sources,slot=$('#artwork')){
+ const key=JSON.stringify(sources)
  if(!slot||slot.dataset.sources===key)return
  slot.dataset.sources=key
  slot.querySelector('img')?.remove()
@@ -78,14 +78,18 @@ function paintCover(sources){
  img.onload=()=>{if(slot.isConnected&&slot.dataset.sources===key)slot.append(img)}
  next()
 }
+function transportButtons(x){
+ const skip=(next)=>`<button class="ico skip" data-cmd="musicStep" data-v="${next?'next':'previous'}" title="${next?t('Следующий трек','Next track'):t('Предыдущий трек','Previous track')}"><svg viewBox="0 0 24 24" fill="currentColor"><path transform="${next?'':'translate(24 0) scale(-1 1)'}" d="M5 5 16 12 5 19z M17 5h2v14h-2z"/></svg></button>`
+ return skip(false)+b(x.playing?'pause':'play','musicStep',x.playing?t('Пауза','Pause'):t('Воспроизвести','Play'),'toggle','bigPlay')+skip(true)
+}
 function paintMusic(){
+ syncWidgets()
  if(panel!=='spotify'||!$('#song'))return
  const x=player
  paintCover(x.covers||[])
  const title=x.title||(x.busy?t('Загрузка…','Loading…'):t('Выберите музыку','Choose music'))
  update('#song',`<strong class="cut" title="${esc(title)}">${esc(title)}</strong><span class="cut">${esc(x.artist||(x.playing?t('Сейчас играет','Now playing'):'Spotify Web'))}</span>`)
- const skip=(next)=>`<button class="ico skip" data-cmd="musicStep" data-v="${next?'next':'previous'}" title="${next?t('Следующий трек','Next track'):t('Предыдущий трек','Previous track')}"><svg viewBox="0 0 24 24" fill="currentColor"><path transform="${next?'':'translate(24 0) scale(-1 1)'}" d="M5 5 16 12 5 19z M17 5h2v14h-2z"/></svg></button>`
- update('.transport',skip(false)+b(x.playing?'pause':'play','musicStep',x.playing?t('Пауза','Pause'):t('Воспроизвести','Play'),'toggle','bigPlay')+skip(true))
+ update('.transport',transportButtons(x))
  update('[data-cmd=musicExpand]',musicOpen?t('Свернуть до пульта','Compact controls'):t('Открыть Spotify Web','Open Spotify Web'))
  $('#musicHost').hidden=$('#musicSpace').hidden=!musicOpen
  $('#playlistBox').hidden=musicOpen
@@ -119,10 +123,136 @@ function handleMusic(cmd,v){
  case 'musicSave':musicCommand('save',$('#playlistUrl').value.trim(),$('#playlistTitle').value.trim());break
  case 'musicPin':musicCommand('save',v,player.lists?.find(y=>y.url===v)?.title||'');break
  case 'musicRemove':musicCommand('remove',v);break
- case 'musicStep':musicCommand(v);break
+ case 'musicStep':if(panel!=='spotify'&&!player.ready&&!player.playing){show('spotify');expandMusic(true)}else musicCommand(v,panel==='spotify'?'':'widget');break
  case 'musicPlaylist':musicCommand('playlist',v);break
  }
 }
+// Both editors persist ordered, allow-listed keys in the active profile.
+const menuDefaults='spotify aya controls zoom rail new guest palette tabs marks history downloads tools tasks extensions password sources appearance settings full'.split(' ')
+const menuChoices=[...menuDefaults,'telegramSide','shortsSide','notes','spaces','closed','profiles','quick','keys','privacy','split']
+const widgetChoices=['spotify','telegram']
+function collection(key){
+ const allowed=key==='menuItems'?menuChoices:widgetChoices
+ const stored=g(key,key==='menuItems'?menuDefaults.join(','):'')
+ return [...new Set(stored.split(',').filter(x=>allowed.includes(x)))]
+}
+function menuEntries(){
+ const rows={
+  rail:[on('rail',true)?'railClose':'railOpen',railTitle(),'toggleRail','','Alt+B'],
+  new:['plus',t('Новая вкладка','New tab'),'new','','Ctrl+T'],
+  guest:['venetian-mask',t('Новое окно инкогнито','New incognito window'),'guest','','Ctrl+Shift+N'],
+  full:['maximize',t('На весь экран','Full screen'),'full','','F11'],
+  zoom:['plus',t('Масштаб страницы','Page zoom'),'zoom','0'],
+  telegramSide:['telegram','Telegram Web','openMessages']
+ }
+ return Object.fromEntries(menuChoices.map(k=>[k,rows[k]||[...labels()[k],'panel',k,{aya:'Alt+A',palette:'Ctrl+K'}[k]||'']]))
+}
+function editableMenu(web){
+ const rows=menuEntries()
+ const order=collection('menuItems')
+ const body=order.map(k=>k==='zoom'?(web?zoom():''):k==='full'&&web&&order.includes('zoom')?'':row(...rows[k])).join('')
+ return '<button id="menuScene" data-panel="appearance" title="'+t('Оформление','Appearance')+'" hidden></button><div id="releaseCard">'+releaseBox()+'</div>'+
+  widgetSlots('menuWidgets')+(S.mini?row('picture-in-picture-2',t('Вернуть видео во вкладку','Return video to tab'),'returnVideo'):'')+body
+}
+function editCollection(key){
+ const actions=key==='menuItems',order=collection(key)
+ const choices=actions?menuChoices:widgetChoices
+ const entries=actions?menuEntries():{spotify:['spotify',t('Мини-плеер Spotify','Spotify mini-player')],telegram:['telegram',t('Непрочитанные в Telegram','Unread in Telegram')]}
+ return '<div class="orderList">'+[...order,...choices.filter(k=>!order.includes(k))].map(k=>{
+  const [icon,name]=entries[k],i=order.indexOf(k),v=key+'.'+k
+  return `<div class="line orderItem" data-item="${k}">${ico(icon)}<span class="grow cut" title="${esc(name)}">${esc(name)}</span>`+
+   (i<0?b('plus','itemToggle',t('Добавить','Add')+' · '+name,v,'pink'):
+    b('arrow-up','itemUp',t('Выше','Move up')+' · '+name,v,'',!i)+b('arrow-down','itemDown',t('Ниже','Move down')+' · '+name,v,'',i===order.length-1)+b('x','itemToggle',t('Убрать','Remove')+' · '+name,v))+'</div>'
+ }).join('')+'</div>'
+}
+function editItems(cmd,v){
+ const [key,k]=v.split('.')
+ const a=collection(key),i=a.indexOf(k)
+ if(cmd==='itemToggle'){if(i===-1)a.push(k);else a.splice(i,1)}
+ else if(cmd==='itemReset')a.splice(0,a.length,...(key==='menuItems'?menuDefaults:[]))
+ else{
+  const j=i+(cmd==='itemUp'?-1:1)
+  if(i<0||j<0||j>=a.length)return
+  a.splice(j,0,a.splice(i,1)[0])
+ }
+ D.prefs[key]=a.join(',');post('pref',D.prefs[key],key)
+ // Preserve unfinished URL edits while changing a quick-access widget.
+ const box=$('#'+key+'Editor')
+ if(box)update(box,editCollection(key))
+ if(key==='quickWidgets'){visibleTiles=null;home()}
+ syncWidgets()
+}
+function widgetEditor(key){
+ return h(t('Виджеты','Widgets'))+`<div id="${key}Editor">${editCollection(key)}</div>`
+}
+function menuEditor(){
+ return '<div class="line">'+btn(t('Готово','Done'),'panel','menu')+btn(t('Сбросить меню','Reset menu'),'resetMenu','','soft')+'</div>'+
+  widgetEditor('menuWidgets')+h(t('Команды меню','Menu commands'))+'<div id="menuItemsEditor">'+editCollection('menuItems')+'</div>'
+}
+function widgetSlots(key){
+ const items=collection(key)
+ return items.length?'<div class="quickCards">'+items.map(k=>`<div class="quickCard ${k}Card" data-widget="${k}"></div>`).join('')+'</div>':''
+}
+let quickPoll=0,widgetMode='',inbox={},peek=null,peekId=0,peekTimer=0
+function hideInbox(){
+ clearTimeout(peekTimer);peekId++
+ if(!peek)return
+ peek.querySelector('.peekList')?.remove()
+ peek.querySelector('[data-cmd=peekInbox]')?.setAttribute('aria-expanded','false')
+ peek=null
+}
+function peekInbox(key){
+ const card=$(key==='menuWidgets'?'.menuDrawer .telegramCard':'#quick .telegramCard')
+ const same=peek===card
+ hideInbox()
+ if(!card||same)return
+ peek=card
+ card.querySelector('[data-cmd=peekInbox]').setAttribute('aria-expanded','true')
+ const list=document.createElement('div')
+ list.className='peekList';list.textContent=t('Загрузка…','Loading…');card.append(list)
+ post('inboxPreview',String(peekId))
+ peekTimer=setTimeout(hideInbox,30000)
+}
+function inboxPreview(msg){
+ const list=peek?.querySelector('.peekList')
+ if(!list||msg.request!==String(peekId))return
+ list.innerHTML=msg.rows.map(([name,body])=>`<div><strong class="cut">${esc(name)}</strong><small class="cut">${esc(body)}</small></div>`).join('')||
+  esc(t('Откройте Telegram Web, чтобы посмотреть сообщения.','Open Telegram Web to see your messages.'))
+}
+function syncWidgets(){
+ const cards=[...document.querySelectorAll('#home:not([hidden]) [data-widget],.menuDrawer [data-widget]')]
+ const music=cards.some(c=>c.dataset.widget==='spotify')&&panel!=='spotify'
+ const telegram=cards.some(c=>c.dataset.widget==='telegram')
+ const mode=document.hidden?'':(music?'s':'')+(telegram?'t':'')
+ if(peek&&!peek.isConnected)hideInbox()
+ if(widgetMode!==mode){
+  widgetMode=mode;clearInterval(quickPoll);quickPoll=0
+  if(mode){
+   const refresh=()=>{
+    if(music)musicCommand('widget')
+    if(telegram)post('inboxStatus')
+   }
+   refresh();quickPoll=setInterval(refresh,music?2400:5000)
+  }
+ }
+ for(const card of cards){
+  if(card.dataset.widget==='telegram'){
+   const n=inbox.count
+   const subtitle=typeof n==='number'?(n?t('Непрочитанные','Unread'):t('Всё прочитано','All caught up')):inbox.busy?t('Подключение…','Connecting…'):t('Открыть Telegram Web','Open Telegram Web')
+   const key=card.closest('#quick')?'quickWidgets':'menuWidgets'
+   const hint=t('Показать или скрыть непрочитанные сообщения','Show or hide unread messages')
+   const expand=n?`<button class="ico" data-cmd="peekInbox" data-v="${key}" aria-label="${hint}" title="${hint}" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 9l7 7 7-7"/></svg></button>`:''
+   update(card,`<button class="quickTitle" data-cmd="openMessages"><span class="quickArt">${ico('telegram')}</span><span class="grow"><strong>Telegram</strong><small>${subtitle}</small></span>${n?'<b class="unread">'+esc(n)+'</b>':ico('arrow-right')}</button>${expand}`)
+  }else{
+   const name=player.title||'Spotify Web'
+   const artist=player.artist||(!player.ready?t('Открыть плеер','Open player'):'Spotify Web')
+   update(card,`<button class="quickTitle" data-panel="spotify"><span class="quickArt">${ico('spotify')}</span><span class="grow"><strong class="cut">${esc(name)}</strong><small class="cut">${esc(artist)}</small></span></button><div class="miniTransport">${transportButtons(player)}</div>`)
+   paintCover(player.covers||[],card.querySelector('.quickArt'))
+  }
+ }
+}
+document.addEventListener('visibilitychange',()=>{hideInbox();syncWidgets()})
+
 function shotSaved(msg){
  toast(t('Снимок в «Изображения / AyanaBrowser»','Saved to Pictures / AyanaBrowser')+(msg.scaled?t(' · уменьшен',' · scaled'):''),1)
  $('#toast').insertAdjacentHTML('beforeend',b('folder','showShot',t('Показать в папке','Show in folder')))
