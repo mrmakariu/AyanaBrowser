@@ -21,7 +21,7 @@ internal sealed partial class Browser
         await Task.Delay(180);
         Check(await Is("return pastQueries('get').length===1&&!!$('#query')&&!!$('[data-cmd=aiSearch]')"),"Search memory deduplicates and offers Google AI");
         m.Searches.Clear();State(true);
-        Check(await Is("const priv=S.guest;S.guest=true;const ok=sceneSource(8)==='inc-dusk.webp'&&sceneSource(21)==='inc-midnight.webp';S.guest=priv;return ok"),"Incognito artwork follows local time");
+        Check(await Is("const priv=S.guest;S.guest=true;const ok=[6,8,20,21].every(h=>sceneSource(h)==='inc-dusk.webp')&&[22,23,0,5].every(h=>sceneSource(h)==='inc-midnight.webp');S.guest=priv;return ok"),"Incognito artwork follows local time");
         Check(await Is("show('aya');const ok=!$('#mode')&&!!$('#attachPage');show();return ok"),"Single chat includes one-shot page attachment");
         Check(await Is("show('settings');const w=$('#drawer').offsetWidth;$('#paneGrip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));const ok=$('#drawer').offsetWidth>w;$('#paneGrip').dispatchEvent(new MouseEvent('dblclick'));show();return ok"),"Resize and reset drawer");
         var home=Active;

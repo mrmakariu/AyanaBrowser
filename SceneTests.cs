@@ -47,7 +47,7 @@ internal sealed partial class Browser
             using var png=File.Create(Path.Combine(AppContext.BaseDirectory,name+".png"));
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
         }
-        Check(await Is("wallpaperMode()==='auto' && films.size===26"),"Combined art schedule is the default");
+        Check(await Is("wallpaperMode()==='auto' && films.size===27"),"Combined art schedule is the default");
         await core.ExecuteScriptAsync("""
             window.oldClock=clock;clock=(d)=>{oldClock(d);clearTimeout(sceneTimer);sceneTimer=sceneDue=0}
             window.testYear=function(month,hour,day=15){
@@ -74,7 +74,7 @@ internal sealed partial class Browser
                 let k=wallKey(12,d)
                 if(holidays.some(h=>h.key===k))days.push((d.getMonth()+1)*100+d.getDate()+'-'+k)
               }
-              return days.join(',')==='101-newyear,107-christmas,214-valentine,308-march,412-cosmos,501-mayday,601-carnival,707-kupala,901-knowledge,1031-halloween,1225-christmas,1231-newyear'
+              return days.join(',')==='101-newyear,107-christmas,214-valentine,308-march,412-cosmos,501-mayday,601-carnival,707-kupala,901-knowledge,1011-birthday,1031-halloween,1225-christmas,1231-newyear'
             })
             """),"Holiday calendar in ordinary and leap years");
         Check(await Is("""
@@ -85,27 +85,51 @@ internal sealed partial class Browser
             """),"Every holiday starts at midnight and lasts the entire local day");
         await core.ExecuteScriptAsync("show('menu')");
         foreach(var (month,day,key) in new[]{(11,31,"newyear"),(0,7,"christmas"),(1,14,"valentine"),(2,8,"march"),
-            (3,12,"cosmos"),(4,1,"mayday"),(5,1,"carnival"),(6,7,"kupala"),(8,1,"knowledge"),(9,31,"halloween")}){
+            (3,12,"cosmos"),(4,1,"mayday"),(5,1,"carnival"),(6,7,"kupala"),(8,1,"knowledge"),(9,11,"birthday"),(9,31,"halloween")}){
             await core.ExecuteScriptAsync($"testYear({month},19,{day})");
             string ready=$"checkArt.complete&&checkArt.naturalWidth===2172&&yearFrame($('#hero'),'{key}')&&yearFrame($('#menuScene'),'{key}')";
             for(int i=0;i<180&&!await Is(ready);i++)await Task.Delay(50);
             Check(ValidFilm(key)&&await Is(ready),"Holiday artwork and synchronized looping GIF for "+key);
             Check(await Is($"$('#menuScene strong').innerText===t(...holidays.find(h=>h.key==='{key}').greeting) && $('#talk').innerText.trim()===$('#menuScene strong').innerText"),"Holiday greeting for "+key);
-            if(key=="cosmos"||key=="christmas")
+            if(key is "cosmos" or "christmas" or "birthday")
                 Check(await Is("!document.querySelector('.seasonFX i')"),"No duplicate seasonal particles on "+key);
+            if(key is "knowledge" or "birthday"){
+                await core.ExecuteScriptAsync($"show();testYear({month},19,{day})");
+                await Task.Delay(760);await Shot("banner-"+key);
+                await core.ExecuteScriptAsync($"show('menu');testYear({month},19,{day})");
+            }
             if(capture||key=="newyear"){
                 await Task.Delay(750);
                 await Shot("holiday-"+key);
             }
         }
-        await core.ExecuteScriptAsync("show('appearance');$('.holidayGrid').scrollIntoView({block:'center'})");
+        Check(await Is("""
+            [new Date(2027,9,10,23,59,59),new Date(2027,9,11),new Date(2027,9,11,23,59,59),new Date(2027,9,12)]
+              .map(d=>wallKey(d.getHours(),d)).join(',')==='autumn-night,birthday,birthday,autumn-night'
+            """),"Birthday occupies only October 11 in local time");
+        await core.ExecuteScriptAsync("show();S.guest=true;show('menu')");
+        foreach(var (hour,minute,variant) in new[]{(21,59,"dusk"),(22,0,"midnight"),(0,0,"midnight"),(5,59,"midnight"),(6,0,"dusk")}){
+            await core.ExecuteScriptAsync($"clock(new Date(2026,9,11,{hour},{minute}));window.checkArt=new Image();checkArt.src=$('#hero').dataset.art");
+            for(int i=0;i<60&&!await Is("checkArt.complete");i++)await Task.Delay(50);
+            Check(await Is($"checkArt.naturalWidth===2172&&checkArt.naturalHeight===724&&$('#hero').dataset.art==='inc-{variant}.webp'&&$('#menuScene').dataset.art===$('#hero').dataset.art&&!$('#hero').dataset.film"),
+                $"Private artwork overrides holidays at {hour:D2}:{minute:D2}");
+            if(hour is 22 or 6){
+                await core.ExecuteScriptAsync($"show();clock(new Date(2026,9,11,{hour},{minute}))");
+                await Task.Delay(700);await Shot("private-"+variant);
+                await core.ExecuteScriptAsync("show('menu')");
+            }
+        }
+        await core.ExecuteScriptAsync("S.guest=false;show('appearance');$('.holidayGrid').scrollIntoView({block:'center'})");
         for(int i=0;i<60&&!await Is("[...document.querySelectorAll('.holidayTile img')].every(x=>x.naturalWidth===444)");i++)await Task.Delay(50);
-        Check(await Is("document.querySelectorAll('.holidayTile small').length===10&&[...document.querySelectorAll('.holidayTile img')].every(x=>x.naturalWidth===444)"),"Holiday picker includes all thumbnails and dates");
+        Check(await Is("document.querySelectorAll('.holidayTile small').length===11&&[...document.querySelectorAll('.holidayTile img')].every(x=>x.naturalWidth===444)"),"Holiday picker includes all thumbnails and dates");
         await Task.Delay(330);await Shot("holiday-picker");
         await core.ExecuteScriptAsync("$('[data-pref=holidays]').click()");
         await Until(()=>m.Get("holidays")=="0");await Task.Delay(180);
         Check(await Is("sceneSource(8,new Date(2026,11,31))==='scene-winter-morning.webp'"),"Holiday calendar switch returns to seasonal schedule");
         Check(await Is("holidays.every(h=>h.days.every(k=>!holidays.some(x=>x.key===wallKey(8,new Date(2028,Math.floor(k/100)-1,k%100,8)))))"),"Disabling the calendar skips every holiday");
+        await core.ExecuteScriptAsync("$('.holidayTile[data-v=birthday]').click()");
+        await Until(()=>m.Get("wallMode")=="birthday");await Task.Delay(220);
+        Check(await Is("sceneSource(8,new Date(2026,8,1))==='scene-birthday.webp'"),"Pin birthday outside October with calendar disabled");
         await core.ExecuteScriptAsync("$('.holidayTile[data-v=cosmos]').click()");
         await Until(()=>m.Get("wallMode")=="cosmos");await Task.Delay(180);
         Check(await Is("sceneSource(9,new Date(2027,0,1))==='scene-cosmos.webp'"),"A new holiday can be pinned outside its date");

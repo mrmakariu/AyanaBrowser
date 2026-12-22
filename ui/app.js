@@ -75,7 +75,7 @@ const translateTarget=()=>select('translator',t('Способ перевода',
 const storeAction=()=>S.installing?(S.storeAdding?ico('loader-circle','spin'):btn(t('Отменить','Cancel'),'cancelSponsor','','soft')):btn(t('Установить в Ayana','Install in Ayana'),'storeInstall',S.store)
 const storeNotice=()=>S.store===S.storeTarget&&S.storeStatus?S.storeStatus:t('Chrome Web Store · Расширения Manifest V3','Chrome Web Store · Manifest V3 extensions')
 const storeBox=()=>S.store?`<div class="sponsorBox"><strong>Chrome Web Store</strong>${p(storeNotice())}${storeAction()}</div>`:''
-const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.8')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
+const releaseBox=()=>`<div class="line"><strong class="grow">AyanaBrowser ${esc(S.version||'0.10.9')}</strong>${S.checking?(S.updatePercent>=0?btn(t('Отмена','Cancel'),'cancelUpdate','','soft'):ico('loader-circle','spin')):btn(t('Обновить','Update'),'updates')}</div>
  ${S.updatePercent>=0?`<progress value="${S.updatePercent}" max="100"></progress>`:''}
  <small aria-live="polite">${esc(S.updateStatus||t('При наличии новой версии браузер перезапустится','Restarts if a new version is available'))}${S.updatePercent>=0?' · '+S.updatePercent+'%':''}</small>`
 function translationSwitch(){
@@ -390,6 +390,7 @@ const holidays=[
  {key:'carnival',days:[601],season:'summer',name:['День защиты детей','Children’s Day'],date:['1 июня','June 1'],greeting:['С Днём защиты детей!','Happy Children’s Day!']},
  {key:'kupala',days:[707],season:'summer',name:['Иван Купала','Kupala Night'],date:['7 июля','July 7'],greeting:['С праздником Ивана Купалы!','Happy Kupala Night!']},
  {key:'knowledge',days:[901],season:'autumn',name:['День знаний','Knowledge Day'],date:['1 сентября','September 1'],greeting:['С Днём знаний!','Happy Knowledge Day!']},
+ {key:'birthday',days:[1011],seasonFX:false,season:'autumn',name:['День рождения Аяны','Ayana’s birthday'],date:['11 октября','October 11'],greeting:['У меня день рождения!','It’s my birthday!']},
  {key:'halloween',days:[1031],season:'autumn',name:['Хэллоуин','Halloween'],date:['31 октября','October 31'],greeting:['С Хэллоуином!','Happy Halloween!']}
 ]
 function holidayFor(date){
@@ -460,7 +461,7 @@ function wallKey(hour,n){
 function assetKey(key){return key==='spring-morning'?'morning':key}
 function sceneSource(hour,n=new Date()){
  if(!on('decor',true))return ''
- if(S.guest)return on('mascot',true)?(hour>=6&&hour<20?'inc-dusk.webp':'inc-midnight.webp'):''
+ if(S.guest)return on('mascot',true)?(hour>=6&&hour<22?'inc-dusk.webp':'inc-midnight.webp'):''
  const mode=wallpaperMode()
  if(mode==='custom')return D.wallPath
  if(!on('mascot',true))return ''
@@ -492,7 +493,7 @@ function artworkOptions(){
   `<details class="oldGallery" ${old?'open':''}><summary>${t('Прежние коллекции','Earlier collections')}</summary>${choice('clock',ico('clock')+t('По времени суток','By time of day'),'wallAuto')}<div class="wallGrid">${classicTime}</div>${choice('calendar',ico('calendar-days')+t('По времени года','By season'),'wallAuto')}<div class="wallGrid">${classicSeason}</div></details>`+
   `<div class="wallTools">${choice('classic',t('Классика','Classic'),'soft')}${file}${btn(t('Выбрать файл','Choose image'),'wall','','soft')}${reset}</div>`+
   (!on('decor',true)||!on('mascot',true)?p(t('Для сцен с Аяной включите иллюстрации и показ Аяны.','Enable illustrations and Ayana to see the scenes.')):'')+
-  (S.guest?p(t('В инкогнито используются собственные фоны.','Incognito uses its own artwork.')):'')
+  (S.guest?p(t('В инкогнито с 06:00 до 22:00 Аяна в маске. С 22:00 до 06:00 включается ночной фон.','In incognito, Ayana wears a mask from 06:00 to 22:00. The night scene runs from 22:00 to 06:00.')):'')
 }
 function greeting(hour=new Date().getHours(),src=$('#hero').dataset.art){
  if(S.guest)return t('Сегодня я инкогнито','Incognito today')
@@ -523,7 +524,7 @@ function paintScene(el,src,visible=true){
  const film=visible&&!document.hidden&&!el.hasAttribute('data-offscreen')&&motionOK()&&on('liveScene',true)?films.get(src)||'':''
  if(el.dataset.art===src&&el.dataset.film===film)return
  let covered=false
- if(el.id==='hero'&&src!==el.dataset.art&&src&&el.dataset.art?.startsWith('scene-')&&motionOK()&&visible){
+ if(el.id==='hero'&&src!==el.dataset.art&&src&&/^(scene|inc)-/.test(el.dataset.art)&&motionOK()&&visible){
   const old=document.createElement('i')
   old.style.backgroundImage=el.style.backgroundImage
   const last=el.querySelector(':scope > canvas.film')
