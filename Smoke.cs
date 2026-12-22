@@ -215,6 +215,12 @@ internal sealed partial class Browser
             $('#shortsSpace').offsetHeight+$('.shortsControls').offsetHeight===$('#drawer').clientHeight
             """)=="true","Sidebar fits one 9:16 player and only the auto-scroll switch");
         Check(await site.ExecuteScriptAsync(OnlyShort)=="true","No page chrome or next card at any edge");
+        await site.ExecuteScriptAsync("(()=>{const s=document.querySelector('[data-ayana-layer=sound] input');s.value=44;s.dispatchEvent(new Event('input'))})()");
+        Check(await site.ExecuteScriptAsync("v.volume===0.44&&!v.muted")=="true","Shorts range changes video volume");
+        await ClickShortControl(site,"sound");
+        Check(await site.ExecuteScriptAsync("v.muted")=="true","Shorts mute button silences the current video");
+        await ClickShortControl(site,"sound");
+        Check(await site.ExecuteScriptAsync("!v.muted&&v.volume===0.44")=="true","Shorts unmute restores previous volume");
         await ClickShortControl(site,"like");await Task.Delay(200);
         Check(await site.ExecuteScriptAsync("document.querySelector('[data-short=like]').getAttribute('aria-pressed')==='true'&&!!document.querySelector('reel-action-bar-view-model [aria-pressed=true]')")=="true","Like invokes the active reel button and reflects its state");
         await ClickShortControl(site,"share");await Task.Delay(200);
@@ -507,6 +513,12 @@ internal sealed partial class Browser
             Program.Report($"START {DateTime.Now:s} | WebView2 {CoreWebView2Environment.GetAvailableBrowserVersionString()} | UI ready (ms)={Program.Watch.ElapsedMilliseconds}");
             await Task.Delay(950);
             var core=ui.CoreWebView2;
+            if(Environment.GetEnvironmentVariable("AYANA_PERSONAL_TEST")=="1"){
+                await TestPersonal();
+                Navigate(FixtureUrl+"one");await Until(()=>Active.Core!=null&&!Active.Busy&&Active.Title=="Ayana web test");
+                await Task.Delay(350);
+                await TestRailAndPlayer();await TestShorts();Program.Report("DONE PERSONAL");return;
+            }
             if(Environment.GetEnvironmentVariable("AYANA_MEMORY_TEST")=="1"){
                 await MeasureSession();Program.Report("DONE MEMORY");return;
             }
@@ -553,7 +565,7 @@ internal sealed partial class Browser
             using(var output=File.Create(Path.Combine(AppContext.BaseDirectory,"preview.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             Check(await core.ExecuteScriptAsync("document.querySelectorAll('.link').length===7 && document.querySelectorAll('.card').length>=2")=="true","Home widgets and shortcuts");
             Check(await core.ExecuteScriptAsync("(()=>{for(const key of Object.keys(labels())){panel=key;drawPanel();if(!document.querySelector('#panelHead').innerText)return false}show();return true})()")=="true","Render every panel");
-            await CheckYear(false);await CheckScenes();await TestConversations();
+            await CheckYear(false);await CheckScenes();await TestPersonal();await TestConversations();
             await TestSearchAndUpdates();
             await core.ExecuteScriptAsync("post('pref','en','lang')");
             await Until(()=>En);

@@ -78,7 +78,10 @@ function allowResize(id,vertical){
 }
 allowResize('paneGrip',false);allowResize('tabGrip',true)
 document.addEventListener('pointerdown',e=>{
- if(panel==='extensionView'&&extMode==='popup'&&!e.target.closest('#drawer,.extBtn'))show()
+ if(!panel||e.target.closest('#drawer'))return
+ const button=e.target.closest('[data-panel],[data-cmd]')
+ if(button&&e.button===0&&(button.dataset.panel||['panel','openExt','openOptions','telegram','openMessages'].includes(button.dataset.cmd)))return
+ show()
 },true)
 function leaveTab(node,rect,vertical){
  if(!rect?.width||!rect.height)return

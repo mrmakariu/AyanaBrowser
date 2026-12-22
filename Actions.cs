@@ -63,6 +63,7 @@ internal sealed partial class Browser
         if(!IsLive)return;
         switch(cmd){
             case "music":await MusicAction(k,v,Get("label"));return;
+            case "volume":if(int.TryParse(v,out var volume))SetVolume(volume);return;
             case "closeComments":CloseDiscussion(shortsSidePage);return;
             case "shortsTab":PromoteShorts();return;
             case "reloadShorts":if(shortsSidePage!=null){SetShortsSide(false);SetShortsSide(true);LayoutViews();}return;
@@ -76,6 +77,7 @@ internal sealed partial class Browser
                 int Px(string key)=>(int)Math.Round(j.GetProperty(key).GetDouble()*DeviceDpi/96);
                 if(cmd=="preview"){await ShowTabCard(v,new Rectangle(Px("x")+ui.Left,Px("y")+ui.Top,Px("w"),Px("h")),k=="vertical");return;}
                 overlay=j.TryGetProperty("dx",out _)?new Rectangle(Px("dx")+ui.Left,Px("dy")+ui.Top,Px("dw"),Px("dh")):Rectangle.Empty;
+                MonitorDrawer();
                 if(j.TryGetProperty("ex",out _))LayoutExtension(new Rectangle(Px("ex")+ui.Left,Px("ey")+ui.Top,Px("ew"),Px("eh")));
                 sideBox=j.TryGetProperty("sx",out _)?new Rectangle(Px("sx")+ui.Left,Px("sy")+ui.Top,Px("sw"),Px("sh")):Rectangle.Empty;
                 bool wantsShorts=j.TryGetProperty("shortsSide",out var sideFlag)&&sideFlag.ValueKind==JsonValueKind.True;
@@ -105,6 +107,9 @@ internal sealed partial class Browser
             case "pref":
                 if(k=="autoShorts"){SetAutoShorts(v=="1");return;}
                 m.Prefs[k]=v;
+                if(k is "accent" or "light")foreach(var win in Siblings().Prepend(this)){
+                    win.ApplyAccent();if(win!=this)win.State(true);
+                }
                 if(k=="backgroundTelegram"&&!KeepTelegram&&sidePage!=telegramPage)StopTelegram();
                 if(k=="telegramAlerts"&&!m.On(k,true))CloseNotices();
                 if(k=="tabPreview"&&!m.On(k,true))ResetPreviews();
@@ -160,7 +165,7 @@ internal sealed partial class Browser
         }
         State(true);Dirty();
     }
-    void Profiles()=>Send(new{kind="profiles",items=Program.Profiles().ToList()});
+    void Profiles()=>Send(new{kind="profiles",items=Program.Profiles().Select(p=>new{p.Id,p.Name,p.Locked,inUse=ProfileInUse(p.Id)}).ToList()});
     async Task Command(string cmd,string v){
         var a=Active;var c=a.Core;
         var t=m.Tabs.Find(p=>p.Id==v)??a;
@@ -300,7 +305,13 @@ internal sealed partial class Browser
             case "permissions":case "resetPerm":await Permissions(v);return;
             case "jobs":case "pause":case "resume":case "cancel":case "reveal":Jobs(cmd,v);return;
             case "tasks":await Tasks();return;
-            case "wall":case "wallReset":Wallpaper(cmd);return;
+            case "wall":case "wallSelect":case "wallDelete":case "wallExport":Wallpaper(cmd,v);return;
+            case "pictureRead":ReadPicture();return;
+            case "picturePaste":ShowClipboard(v);return;
+            case "pictureSave":if(clipboardImage!=null)ExportPicture(clipboardImage);return;
+            case "pictureWall":if(clipboardImage!=null&&!guest){SaveWall(clipboardImage);Panel("appearance");}return;
+            case "pictureClear":if(v==clipboardUrl){clipboardUrl="";clipboardImage=null;}return;
+            case "deleteProfile":DeleteProfile(v);return;
             case "zoom":if(a.View!=null)a.View.ZoomFactor=v=="0"?1:Math.Clamp(a.Zoom+(v=="+"?0.1:-0.1),0.3,4);return;
             case "qr":
                 if(Addresses.Http(a.Url))Send(new{kind="qr",data=Convert.ToBase64String(PngByteQRCodeHelper.GetQRCode(a.Url,QRCodeGenerator.ECCLevel.M,6))});return;
@@ -337,23 +348,6 @@ internal sealed partial class Browser
         var p=await Profile();
         await p.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite|CoreWebView2BrowsingDataKinds.DiskCache|CoreWebView2BrowsingDataKinds.BrowsingHistory|CoreWebView2BrowsingDataKinds.DownloadHistory|CoreWebView2BrowsingDataKinds.Settings);
         if(!exiting)State(true);
-    }
-    void Wallpaper(string cmd=""){
-        string path=Path.Combine(dir,"wall");
-        if(cmd=="wall"){
-            using var dlg=new OpenFileDialog{Filter="PNG, JPG, GIF, WebP|*.png;*.jpg;*.jpeg;*.gif;*.webp"};
-            if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-            if(new FileInfo(dlg.FileName).Length>12*1024*1024)throw new IOException("Max 12 MB");
-            var type=Path.GetExtension(dlg.FileName)[1..].ToLowerInvariant().Replace("jpg","jpeg");
-            if(type is not ("png" or "webp" or "gif" or "jpeg"))return;
-            var data="data:image/"+type+";base64,"+Convert.ToBase64String(File.ReadAllBytes(dlg.FileName));
-            Program.Atomic(path,System.Text.Encoding.ASCII.GetBytes(data));
-            m.Prefs["wallMode"]="custom";
-        }
-        if(cmd=="wallReset"&&File.Exists(path))File.Delete(path);
-        if(cmd=="wallReset")m.Prefs["wallMode"]="auto";
-        wallPath=File.Exists(path)?"image/"+Guid.NewGuid().ToString("N"):"";
-        if(cmd!=""){State(true);Dirty();}
     }
     void RememberSearch(string value){
         var query=value.Trim();

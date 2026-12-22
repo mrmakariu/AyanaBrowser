@@ -50,10 +50,15 @@ internal static class Program
         }
         try{
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
-            var id="default";
+            var id=Profiles().FirstOrDefault()?.Id??"default";
             var last=Path.Combine(Root,"last");
             if(File.Exists(last) && Profiles().Any(p=>p.Id==File.ReadAllText(last))) id=File.ReadAllText(last);
-            if(!Open(id))return;
+            string? firstName=null;
+            if(!Test&&!Profiles().Any()){
+                using var welcome=new AyanaDialog(null,"Добро пожаловать в AyanaBrowser","Как назвать ваш первый профиль? Позже имя можно изменить в разделе «Профили».","Начать","Пропустить","Основной");
+                if(welcome.Run(null)==DialogResult.OK)firstName=ProfileName(welcome.Value);
+            }
+            if(!Open(id,firstName))return;
             if(!Test){
                 try{DefaultBrowser.Register();}catch{}
                 if(link!="")Windows.Values.First().External(link);
@@ -76,6 +81,10 @@ internal static class Program
     internal static void Cleanup(string path){
         if(!Path.GetFileName(path).StartsWith("guest-")&&!Path.GetFileName(path).StartsWith("AyanaTest-"))return;
         for(var i=0;i<20;i++)try{Directory.Delete(path,true);return;}catch{Thread.Sleep(250);}
+    }
+    internal static string? ProfileName(string value){
+        value=value.Trim();
+        return value.Length==0?null:value[..Math.Min(value.Length,32)];
     }
     internal record Identity(string Id,string Name,bool Locked);
     internal static IEnumerable<Identity> Profiles(){

@@ -21,7 +21,17 @@ svg{width:18px;height:18px;flex-shrink:0;vertical-align:middle}
 #top,#toolbar,#tools,#nav,#win,#brand,#omnibox,#addressTools,#secure,#horizontal,.tab,#rail,#workspace,#panelHead,.row,.line,.head,.search,.inline,.task,.group,.stats{display:flex;align-items:center}
 #top{height:42px;background:var(--top);app-region:drag;gap:6px;flex-shrink:0}
 #top button,#top .tab,#win{app-region:no-drag}
-#brand{justify-content:center;min-width:53px}#brand img{width:25px;height:25px}
+#miniSound{width:clamp(54px,7vw,100px);accent-color:var(--a);cursor:pointer}
+#brand{justify-content:center;min-width:53px}#brand .brandMark{display:block;width:25px;height:25px;background:var(--a);mask:url(logo.svg) center/contain no-repeat}
+.myWalls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.myWalls>div{border:1px solid var(--line);border-radius:13px;background:var(--field);overflow:hidden}
+.myWalls .line{padding:1px 5px 1px 10px;gap:0}
+.myWalls .ico{width:29px;height:30px}
+.myWalls .wallShot{display:block;width:100%;height:auto;padding:0;aspect-ratio:2.1;overflow:hidden;border:2px solid transparent}
+.wallShot[aria-pressed=true]{border-color:var(--a)}
+.wallShot img{display:block;width:100%;height:100%;object-fit:cover}
+.clipPhoto{display:block;width:100%;max-height:52vh;object-fit:contain;background:var(--field);border-radius:13px;margin:0 auto 15px}
+#body .identityRow>.row{flex:1;min-width:0}
 #win{margin-left:auto}#win button{border-radius:0;width:44px;height:42px}#win button:last-child:hover{background:#d34263;color:white}
 #horizontal{height:100%;gap:3px;overflow:auto;scrollbar-width:none;max-width:calc(100vw - 290px)}
 .tab{gap:9px;padding:0 7px 0 11px;height:33px;min-width:114px;width:220px;color:var(--muted);border-radius:10px;font-size:12px;cursor:pointer;border:1px solid transparent}

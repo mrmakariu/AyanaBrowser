@@ -273,7 +273,12 @@ internal sealed partial class Browser
         await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=openOptions]').click()");
         await Until(()=>extensionView?.Visible==true&&extensionView.CoreWebView2.Source.EndsWith(info!.Options));
         Check(await Loaded(),"Open extension settings "+id);
-        await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=dismiss]').click()");
+        if(manual){
+            OutsidePage(new Point(overlay.Left+10,overlay.Top+10));
+            await Task.Delay(130);
+            Check(extensionView?.Visible==true,"An inside press preserves the extension view");
+            OutsidePage(new Point(viewport.Left+12,viewport.Top+20));
+        }else await shell.ExecuteScriptAsync("document.querySelector('#panelHead [data-cmd=dismiss]').click()");
         await Until(()=>extensionView==null);
         await Task.Delay(150);
         if(manual){
@@ -586,6 +591,13 @@ internal sealed partial class Browser
         Program.Report("PiP "+await site.ExecuteScriptAsync("({status:window[Symbol.for('ayana.player.v1')].status(),active:document.pictureInPictureElement?.id,size:window.pipSize})"));
         await Until(()=>miniPage==page&&!miniBusy,5500);
         Check(await site.ExecuteScriptAsync("window.pipSize.every(n=>n>0)&&document.pictureInPictureElement?.id==='sample'")=="true","Real native picture-in-picture window from hover click");
+        await ReadVolume();
+        Check(playerHwnd!=IntPtr.Zero&&await shell.ExecuteScriptAsync("!!$('#miniSound')")=="true","Volume control locates the WebView2 PiP window and has a toolbar fallback");
+        await shell.ExecuteScriptAsync("post('volume',37)");
+        await Task.Delay(280);
+        Check(await site.ExecuteScriptAsync("document.pictureInPictureElement.volume===0.37&&!document.pictureInPictureElement.muted")=="true","Mini-player volume follows the browser slider");
+        SetVolume(0);await Task.Delay(130);
+        Check(await site.ExecuteScriptAsync("document.pictureInPictureElement.muted")=="true","Volume zero mutes the native player");
         await site.ExecuteScriptAsync("window.startMiniTime=document.querySelector('#sample').currentTime");
         New();
         await Task.Delay(450);

@@ -45,7 +45,7 @@ internal sealed partial class Browser:Form
         if(!child&&!m.On("restore",true)&&Program.UpdatedId==null)m.Tabs.Clear();
         if(!m.Tabs.Any(t=>t.Space==m.Space))m.Tabs.Add(new(){Space=m.Space});
         if(!m.Tabs.Any(t=>t.Id==m.Active&&t.Space==m.Space))m.Active=m.Tabs.First(t=>t.Space==m.Space).Id;
-        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ApplyAccent();
         Text="AyanaBrowser";
         BackColor=ui.DefaultBackgroundColor=Color.FromArgb(22,20,28);
         AutoScaleMode=AutoScaleMode.None;
@@ -63,9 +63,9 @@ internal sealed partial class Browser:Form
         miniWatch.Tick+=async(_,_)=>await CheckMini();
         Activated+=(_,_)=>{if(IsLive)State(true);if(!guest&&!Program.Test)File.WriteAllText(Path.Combine(Program.Root,"last"),id);};
         FormClosing+=OnExit;
-        FormClosed+=(_,_)=>{miniWatch.Dispose();idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
+        FormClosed+=(_,_)=>{ReleaseAppearance();miniWatch.Dispose();idle.Dispose();write.Dispose();gestures.Dispose();foreach(var tab in m.Tabs)tab.Drop();};
         gestures.Tick+=Gesture;
-        Deactivate+=(_,_)=>{HideTabCard();gestures.Stop();gestureStart=null;};
+        Deactivate+=(_,_)=>{if(IsLive&&Enabled&&overlay.Width>0&&!Program.Test)Send(new{kind="outside"});HideTabCard();gestures.Stop();gestureStart=null;};
         Activated+=(_,_)=>gestures.Enabled=m.On("gestures");
         Resize+=(_,_)=>{
             HideTabCard();
@@ -88,6 +88,11 @@ internal sealed partial class Browser:Form
         if(cmd is "back" or "forward" or "new" or "reload" or "undo" or "next" or "prev")_=Command(cmd,"");
     }
     protected override void WndProc(ref Message msg){
+        // WM_PARENTNOTIFY for mouse presses in a child HWND.
+        if(msg.Msg==0x210&&IsLive&&overlay.Width>0&&((int)msg.WParam&0xffff) is 0x201 or 0x204 or 0x207){
+            long xy=msg.LParam.ToInt64();
+            OutsidePage(new Point((short)xy,(short)(xy>>16)));
+        }
         // Alt release after a keyboard layout change must not activate a system menu.
         if(msg.Msg==0x51&&IsLive&&ContainsFocus){
             // Preserve the actual focused controller, including the second pane.
@@ -251,7 +256,7 @@ internal sealed partial class Browser:Form
             siteHost=ShieldHost(a.Url),adCount=a.Blocked,shieldOn=ProtectedSite(a.Url),
             marked=m.Marks.Any(x=>x.Url==a.Url),
             tabs=m.Tabs.Select(t=>new{t.Id,t.Title,t.Url,t.Space,t.Pin,t.Group,t.Muted,t.Zoom,t.Asleep,t.Playing,t.Busy,icon=t.IconPath,t.Error}),
-            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,closed=m.Closed.Select(x=>new{x.Title,x.Url,icon=x.Path}),history=HistoryRows()}:null});
+            info=data?new{m.Prefs,m.Todos,m.Note,m.Documents,m.Quick,speed=m.Quick.Any(x=>m.QuickArt.ContainsKey(x.Url)),quickArt=TilePaths(),wallPath,walls=gallery.Select(w=>new{w.Key,w.Url}),marks=ChangedLinks(m.Marks,ref sentMarks,m.Marks.Count),m.Searches,closed=m.Closed.Select(x=>new{x.Title,x.Url,icon=x.Path}),history=HistoryRows()}:null});
     }
     void Full(){
         if(!full){
@@ -378,7 +383,7 @@ internal sealed partial class Browser:Form
             if(!IsLive||(t!=musicPage&&t!=telegramPage&&t!=shortsSidePage&&!m.Tabs.Contains(t))||t.Url==""){v.Dispose();return;}
             t.View=v;
             v.KeyDown+=KeysDown;v.ZoomFactor=t.Zoom;
-            v.GotFocus+=(_,_)=>{if(IsLive&&extensionPopup&&extensionView?.Visible==true&&t.View==v)Panel("");};
+            v.GotFocus+=(_,_)=>{if(IsLive&&v.Parent==this&&t.View==v&&(t==Active||t==Other)&&overlay.Width>0&&MouseButtons!=MouseButtons.None)OutsidePage();};
             v.ZoomFactorChanged+=(_,_)=>{if(t.View==v){t.Zoom=v.ZoomFactor;State();Dirty();}};
             var c=v.CoreWebView2;
             c.Settings.IsWebMessageEnabled=false;

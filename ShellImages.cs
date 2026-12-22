@@ -66,8 +66,9 @@ internal sealed partial class Browser
         if(e.ResourceContext==CoreWebView2WebResourceContext.Image&&asset.Length==38){
             try{
                 string? data;
-                if(asset==wallPath){
-                    var file=new FileInfo(Path.Combine(dir,"wall"));
+                if(asset==clipboardUrl)data=clipboardImage;
+                else if(gallery.Find(x=>x.Url==asset) is {} picture){
+                    var file=new FileInfo(picture.File);
                     data=file.Exists&&file.Length<17*1024*1024?File.ReadAllText(file.FullName):null;
                 }else{
                     data=m.Tabs.FirstOrDefault(p=>p.IconPath==asset)?.Icon??

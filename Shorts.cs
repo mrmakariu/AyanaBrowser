@@ -138,7 +138,7 @@ internal sealed partial class Browser
             int barHeight=ScalePx(42),gap=ScalePx(20);
             int MaxWidth(Rectangle area)=>Math.Max(1,Math.Min(area.Width-2*gap,(area.Height-2*gap-barHeight)*9/16));
             Size Fit(int width)=>new(width,(int)Math.Round(width*16.0/9)+barHeight);
-            var win=new Form{
+            var win=new Form{Icon=this.Icon,
                 Text="YouTube Shorts · Ayana",TopMost=true,ShowInTaskbar=false,
                 BackColor=Color.FromArgb(29,27,35),ForeColor=Color.White,
                 AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.None,
@@ -197,7 +197,7 @@ internal sealed partial class Browser
             view.Parent=win;
             view.Dock=DockStyle.Fill;
             view.BringToFront();view.Visible=true;
-            miniPage=page;miniFrame=null;miniWatch.Enabled=false;
+            CloseVolume();miniPage=page;miniFrame=null;miniWatch.Enabled=false;
             win.Show();
             LayoutViews();State();
         }catch(Exception e) when(e is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException){

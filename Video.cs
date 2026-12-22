@@ -61,6 +61,7 @@ internal sealed partial class Browser
         miniPage=page;
         miniFrame=frame;
         miniWatch.Enabled=page!=null;
+        StartVolume();
         if(!closing)State();
     }
     async Task CheckMini(){
@@ -74,6 +75,7 @@ internal sealed partial class Browser
             }
             var open=await VideoEval(core,frame,"!!document.pictureInPictureElement");
             if(IsLive&&!closing&&!miniBusy&&miniPage==page&&frame==miniFrame&&open=="false")SetMini(null);
+            else if(open=="true"&&IsLive&&!closing)await ReadVolume();
         }finally{watchBusy=false;}
     }
     async Task ToggleMini(Page page,bool leave=false){
